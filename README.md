@@ -622,6 +622,8 @@ All scripts compile with warnings and hints enabled (`-W+ -H+`).
    sources.
 2. **Component > Install Packages > Add** `dclCWSHelpVcl` (VCL) or `dclCWSHelpFmx` (FMX) from the same output folder.
    The components appear on the palette page **CWS Help**.
+   Both packages can be installed side by side: the VCL form designer gets the VCL classes and
+   the FMX designer the FMX classes. Close the IDE before rebuilding, it locks the loaded `.bpl` files.
 
 The runtime packages `CWSHelpCore` (requires `rtl`), `CWSHelpVcl` (`rtl`, `vcl`) and `CWSHelpFmx`
 (`rtl`, `fmx`) have the `$LIBSUFFIX AUTO` suffix, so they match the IDE version. Applications

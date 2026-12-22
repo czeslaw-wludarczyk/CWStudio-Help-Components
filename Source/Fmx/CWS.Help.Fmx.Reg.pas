@@ -29,14 +29,15 @@ end;
 
 procedure Register;
 begin
-  RegisterComponents('CWS Help', [TCWSHelpViewer, TCWSHelpContainer, TCWSHelpManager]);
-  RegisterSelectionEditor(TCWSHelpViewer, TCWSHelpSelectionEditor);
-  RegisterSelectionEditor(TCWSHelpContainer, TCWSHelpSelectionEditor);
   // Show these classes only in the FMX designer (a VCL package registers
-  // same-named classes grouped with the VCL TControl).
+  // same-named classes grouped with the VCL TControl). The groups must be set
+  // before RegisterComponents, which rejects a class name already used in a group.
   GroupDescendentsWith(TCWSHelpViewer, TFmxObject);
   GroupDescendentsWith(TCWSHelpContainer, TFmxObject);
   GroupDescendentsWith(TCWSHelpManager, TFmxObject);
+  RegisterComponents('CWS Help', [TCWSHelpViewer, TCWSHelpContainer, TCWSHelpManager]);
+  RegisterSelectionEditor(TCWSHelpViewer, TCWSHelpSelectionEditor);
+  RegisterSelectionEditor(TCWSHelpContainer, TCWSHelpSelectionEditor);
 end;
 
 end.

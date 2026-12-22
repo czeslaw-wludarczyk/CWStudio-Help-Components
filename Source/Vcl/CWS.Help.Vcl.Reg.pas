@@ -9,7 +9,7 @@ procedure Register;
 implementation
 
 uses
-  System.Classes, DesignIntf, DesignEditors,
+  System.Classes, DesignIntf, DesignEditors, Vcl.Controls,
   CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Container, CWS.Help.Vcl.HelpForm;
 
 type
@@ -29,6 +29,9 @@ end;
 
 procedure Register;
 begin
+  // The manager is a plain TComponent: without a group its name would clash with
+  // the manager of the FMX package. Must be done before RegisterComponents.
+  GroupDescendentsWith(TCWSHelpManager, TControl);
   RegisterComponents('CWS Help', [TCWSHelpViewer, TCWSHelpContainer, TCWSHelpManager]);
   RegisterSelectionEditor(TCWSHelpViewer, TCWSHelpSelectionEditor);
   RegisterSelectionEditor(TCWSHelpContainer, TCWSHelpSelectionEditor);
