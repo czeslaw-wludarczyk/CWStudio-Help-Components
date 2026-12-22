@@ -26,9 +26,10 @@ and demo applications for both frameworks.
 Source\Core      framework independent engine (RTL only)          CWS.Help.Core.*
 Source\Vcl       VCL adapter: canvas, viewer, container, help form/manager, Reg
 Source\Fmx       FMX adapter: canvas, viewer, container, help form/manager, platform, Reg
-Packages         CWSHelpCore / CWSHelpVcl / CWSHelpFmx (runtime), dclCWSHelpVcl / dclCWSHelpFmx (design-time)
+Source\Fmx\WinUI WinUI 3 look of the FMX controls (needs the CWStudio FMX Components Library)
+Packages         CWSHelpCore / CWSHelpVcl / CWSHelpFmx / CWSHelpFmxWinUI (runtime), dclCWSHelpVcl / dclCWSHelpFmx (design-time)
 Tests            console test runner for the Core (CWSHelpCoreTests.dpr, no DUnitX)
-Samples          Content\ (sample help project), HelpPack.zip (generated), VclDemo\, FmxDemo\
+Samples          Content\ (sample help project), HelpPack.zip (generated), VclDemo\, FmxDemo\, FmxWinUIDemo\
 build*.bat       build scripts; output goes to build\<platform>
 ```
 
@@ -528,6 +529,7 @@ renderer (no `RenderMode`). All members of the VCL viewer except `RenderMode`, `
 |---|---|
 | `GetHeadings` | headings of the document (`TCWSHelpHeadingInfo` array) |
 | `OnStyleSheetChanged` | after a change of the style sheet |
+| `ScrollBarsClass` | own scroll bars that lie over the content, a descendant of `TCWSHelpScrollBars` (`CWS.Help.Fmx.Skin`); nil (default) = FMX scroll bars beside it |
 
 ### TCWSHelpContainer (`CWS.Help.Fmx.Container`, `TControl`)
 
@@ -537,8 +539,9 @@ container exist with the same names and behaviour. FMX only:
 
 | Member | Notes |
 |---|---|
-| `ChromeTheme` (`cctAuto`, `cctLight`, `cctDark`) | `cctAuto` = dark when the style sheet background is dark |
-| `ChromePalette` | the colours in use |
+| `ChromeTheme` (`cctAuto`, `cctLight`, `cctDark`, `cctCustom`) | `cctAuto` = dark when the style sheet background is dark; `cctCustom` = the assigned `ChromePalette` |
+| `ChromePalette` | the colours in use; assigning them sets `cctCustom`. A transparent `Panel` shows the form behind |
+| `ScrollBarsClass` | as in the viewer, for the viewer, the contents tree and the search results |
 
 ### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Fmx.HelpForm`)
 
@@ -549,12 +552,49 @@ All members of the VCL manager except `FollowVclStyle` exist with the same names
 |---|---|
 | `HandleF1` | open the help window on F1 (default True) |
 | `HookForm(Form)`, `UnhookForm(Form)` | manual control of the F1 hook |
+| `OnApplyStyle(Sender, Form)` | after `StylePreset` was loaded into the help window: apply own colours to `Form.Container` (public, not published) |
 
 F1 mechanism: forms of `Screen` are hooked when the manager becomes active and when they are
 shown or activated. The manager **chains** the form's previous `OnKeyDown` handler: that handler is
 called first and, if it consumes F1 (`Key = 0`), the manager does nothing. A handler assigned
 later is re-chained on activation, and removing the hook restores the previous one. Only plain F1
 (no Ctrl/Alt/Shift) is handled.
+
+### WinUI 3 look (`CWS.Help.Fmx.WinUI`)
+
+Optional: gives the FMX controls the colours, the text sizes and the scroll bars of the
+**CWStudio FMX Components Library** (a separate product, units `CWSFMX.WinUI.*`). Only this unit
+and the package `CWSHelpFmxWinUI` need the library.
+
+```pascal
+uses CWS.Help.Fmx.WinUI;
+
+TCWSHelpWinUISkin.Attach(HelpContainer);  // embedded help
+TCWSHelpWinUISkin.Attach(HelpViewer);     // a viewer without container
+TCWSHelpWinUISkin.Attach(HelpManager);    // the F1 window
+```
+
+`Attach` returns the skin, which is owned by the control and freed with it; a second call returns
+the same one. The palette is that of the `TCWSFMXFormWinUI` around the control (for a manager:
+of the form that owns it), on other forms the application accent and the Windows app mode. Changes
+of theme and accent are followed at runtime; topic, position, selection, matches and zoom stay.
+With an active backdrop (Mica) the toolbar and the left panel are transparent.
+
+A theme change rewrites the **whole style sheet** and `ChromePalette`. Put your own changes in
+`OnThemeApplied`, which also fires when it is assigned:
+
+```pascal
+TCWSHelpWinUISkin.Attach(HelpContainer).OnThemeApplied := HelpThemeApplied;
+
+procedure TMainForm.HelpThemeApplied(Sender: TObject);
+begin
+  TCWSHelpWinUISkin(Sender).Viewer.StyleSheet.H1.Color := TAlphaColors.Teal;
+end;
+```
+
+The scroll bars lie over the content: a thin indicator while there is something to scroll,
+expanded under the pointer. Applications that use the library must show the text
+"Uses CWStudio components by Czesław Włudarczyk".
 
 ### Differences between VCL and FMX
 
@@ -604,10 +644,11 @@ You need Delphi 13 (Studio 37.0); the scripts call
 
 | Script | What it does | Output |
 |---|---|---|
-| `build_all.bat` | runs `build.bat`, `build_vcl.bat` and `build_fmx.bat` in turn, stops at the first failure | |
+| `build_all.bat` | runs `build.bat`, `build_vcl.bat`, `build_fmx.bat` and `build_fmx_winui.bat` in turn, stops at the first failure | |
 | `build.bat` | Core package + tests (details below) | `build\Win32`, `build\Win64`, `build\Linux64`, `build\OSXARM64` |
 | `build_vcl.bat` | `CWSHelpCore`, `CWSHelpVcl`, `dclCWSHelpVcl` packages and `VclDemo` for Win32 and Win64 | `build\Win32`, `build\Win64` (packages in `pkg`) |
 | `build_fmx.bat` | `CWSHelpCore`, `CWSHelpFmx` packages and `FmxDemo` for Win32 and Win64, `dclCWSHelpFmx` (Win32), FMX units for Linux64 and macOS ARM64 (compile only) | `build\Fmx\<platform>` |
+| `build_fmx_winui.bat` | the packages with `CWSHelpFmxWinUI`, and `FmxWinUIDemo`, for Win32 and Win64; the unit for macOS ARM64 (compile only). The library is searched in `%CWSFMX_LIB%`, by default in the CatalogRepository of the current user; without it the script prints a note and succeeds | `build\FmxWinUI\<platform>` |
 
 All scripts compile with warnings and hints enabled (`-W+ -H+`).
 
@@ -659,14 +700,15 @@ Build with `build_vcl.bat` / `build_fmx.bat` (or `build_all.bat`), then run:
 
 * `build\Win32\VclDemo.exe` and `build\Win64\VclDemo.exe` (VCL)
 * `build\Fmx\Win32\FmxDemo.exe` and `build\Fmx\Win64\FmxDemo.exe` (FMX)
+* `build\FmxWinUI\Win32\FmxWinUIDemo.exe` and `build\FmxWinUI\Win64\FmxWinUIDemo.exe` (FMX, WinUI 3 look; `build_fmx_winui.bat`)
 
-Both demos walk up from the executable folder to find `Samples\Content` (and `HelpPack.zip`
+The demos walk up from the executable folder to find `Samples\Content` (and `HelpPack.zip`
 for the zip mode), show an embedded `TCWSHelpContainer`, and have a `TCWSHelpManager` so that F1
 on the sample controls (they have `HelpContext` set) opens the help window. The check boxes
 switch dark mode, code wrapping, highlighting, outline, the zip source and (VCL) the render
 mode and zoom. Debug builds report memory leaks on exit.
 
-**Switches** (`-name` or `-name=value`, the same for both demos):
+**Switches** (`-name` or `-name=value`, the same for all demos):
 
 | Switch | Effect |
 |---|---|
@@ -678,8 +720,9 @@ mode and zoom. Debug builds report memory leaks on exit.
 | `-zoom=N` | zoom in percent |
 | `-search=text`, `-open=N` | run a search on the Search tab, open result `N` |
 | `-helpsearch=text` | open the help window on the Search tab |
-| `-f1=N`, `-f1=Name` | focus the control with `HelpContext = N` or with that name and press F1 |
+| `-f1=N`, `-f1=Name` | focus the control with `HelpContext = N` or with that name (not in FmxWinUIDemo) and press F1 |
 | `-autoclose=ms` | close the demo after a delay (for automated runs) |
+| `-light`, `-accent=RRGGBB` | FmxWinUIDemo only: light theme, accent colour of the application (without `-dark` / `-light` it follows Windows) |
 | `-gdi` | VclDemo only: force the GDI render mode |
 | `-appctx=N` | VclDemo only: call `Application.HelpContext(N)` |
 
@@ -687,7 +730,9 @@ mode and zoom. Debug builds report memory leaks on exit.
 
 * **VCL**: scroll bars are not skinned when a custom VCL style is active (native bars are used).
 * **VCL**: the GDI render mode has no anti-aliased rounded shapes (rounded corners, borders).
-* **FMX**: scroll bars stay light in a dark chrome.
+* **FMX**: the default scroll bars stay light in a dark chrome (the WinUI look has its own).
+* **WinUI look**: headings are bold (the style sheet has no semi-bold), the chrome keeps the default
+  FMX font and the square selection of the contents tree.
 * **FMX / Linux**: the Linux FMX units are not compiled because FMXLinux is not installed
   (`build_fmx.bat` compiles only `CWS.Help.Fmx.Platform` for Linux64 then); macOS ARM64 is compiled.
 * **FMX**: the text baseline ascent is approximated on non-Windows platforms.

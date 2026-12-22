@@ -5,7 +5,10 @@ unit CWS.Help.Fmx.Viewer;
   layout works in unzoomed logical pixels (width = view width / zoom).
   Scroll positions, distances and content sizes are logical (unzoomed) pixels
   too, as in the VCL viewer; only the view size (FViewW, FViewH), the mouse
-  and the scroll bars use zoomed (screen) pixels. }
+  and the scroll bars use zoomed (screen) pixels.
+
+  With ScrollBarsClass set, own scroll bars lie over the content instead of
+  the TScrollBar children and the layout gets the full width. }
 
 interface
 
@@ -14,7 +17,8 @@ uses
   FMX.Types, FMX.Controls, FMX.StdCtrls, FMX.Graphics,
   CWS.Help.Core.Types, CWS.Help.Core.Document, CWS.Help.Core.Style,
   CWS.Help.Core.Canvas, CWS.Help.Core.Layout.Types, CWS.Help.Core.Layout,
-  CWS.Help.Core.Project, CWS.Help.Core.Viewer, CWS.Help.Fmx.Canvas;
+  CWS.Help.Core.Project, CWS.Help.Core.Viewer, CWS.Help.Fmx.Canvas,
+  CWS.Help.Fmx.Skin;
 
 type
   /// <summary>Heading of the current document (for outlines).</summary>
@@ -24,7 +28,7 @@ type
     AnchorId: string;
   end;
 
-  TCWSHelpViewer = class(TControl)
+  TCWSHelpViewer = class(TControl, ICWSHelpScrollHost)
   private
     FLines: TStringList;
     FDocument: TCWSHelpDocument;
@@ -39,6 +43,8 @@ type
     FStyleSheet: TCWSHelpStyleSheet;
     FVBar: TScrollBar;
     FHBar: TScrollBar;
+    FScrollBarsClass: TCWSHelpScrollBarsClass;
+    FScrollBars: TCWSHelpScrollBars; // nil = FVBar / FHBar
     FTimer: TTimer;
     FZoom: Integer;
     FBaseDirectory: string;
@@ -116,6 +122,10 @@ type
     procedure StartTimer;
     procedure ClearMatches;
     procedure GoToMatch(AIndex: Integer);
+    procedure SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
+    { ICWSHelpScrollHost }
+    procedure GetScrollInfo(AVertical: Boolean; out APosition, ARange, AViewport: Single);
+    procedure SetScrollPosition(AVertical: Boolean; APosition: Single);
   protected
     procedure Paint; override;
     procedure Resize; override;
@@ -192,6 +202,9 @@ type
     property ScrollY: Single read FScrollY;
     property ContentWidth: Single read GetContentWidth;
     property ContentHeight: Single read GetContentHeight;
+    /// <summary>Own scroll bars that lie over the content; nil (default) = FMX
+    /// scroll bars beside it.</summary>
+    property ScrollBarsClass: TCWSHelpScrollBarsClass read FScrollBarsClass write SetScrollBarsClass;
   published
     property Align;
     property Anchors;
@@ -698,6 +711,8 @@ begin
       end
       else
         FLayout.Relayout(Max(1, LViewW / LZoom));
+      if FScrollBars <> nil then
+        Break; // they take no room
       if (not LNeedV) and (FLayout.ContentHeight * LZoom > LViewH + 0.5) then
         LNeedV := True
       else if (not LNeedH) and (FLayout.ContentWidth * LZoom > LViewW + 0.5) then
@@ -750,6 +765,11 @@ procedure TCWSHelpViewer.UpdateBars;
 var
   LZoom: Single;
 begin
+  if FScrollBars <> nil then
+  begin
+    FScrollBars.ScrollChanged;
+    Exit;
+  end;
   FSyncingBars := True;
   try
     LZoom := GetZoomFactor;
@@ -775,6 +795,46 @@ begin
   if FSyncingBars then
     Exit;
   SetScroll(FHBar.Value / GetZoomFactor, FVBar.Value / GetZoomFactor, True);
+end;
+
+procedure TCWSHelpViewer.SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
+begin
+  if AValue = FScrollBarsClass then
+    Exit;
+  FScrollBarsClass := AValue;
+  FreeAndNil(FScrollBars);
+  FVBar.Visible := False;
+  FHBar.Visible := False;
+  if AValue <> nil then
+    FScrollBars := AValue.CreateFor(Self, Self, Self);
+  UpdateLayout;
+  Repaint;
+end;
+
+procedure TCWSHelpViewer.GetScrollInfo(AVertical: Boolean; out APosition, ARange,
+  AViewport: Single);
+begin
+  // no EnsureLayout: called while painting and inside UpdateLayout
+  if AVertical then
+  begin
+    AViewport := FViewH;
+    APosition := FScrollY * GetZoomFactor;
+    ARange := Max(0, FLayout.ContentHeight * GetZoomFactor - FViewH);
+  end
+  else
+  begin
+    AViewport := FViewW;
+    APosition := FScrollX * GetZoomFactor;
+    ARange := Max(0, FLayout.ContentWidth * GetZoomFactor - FViewW);
+  end;
+end;
+
+procedure TCWSHelpViewer.SetScrollPosition(AVertical: Boolean; APosition: Single);
+begin
+  if AVertical then
+    SetScroll(FScrollX, APosition / GetZoomFactor, True)
+  else
+    SetScroll(APosition / GetZoomFactor, FScrollY, True);
 end;
 
 function TCWSHelpViewer.ClampX(AValue: Single): Single;

@@ -49,6 +49,9 @@ type
     property Container: TCWSHelpContainer read FContainer;
   end;
 
+  /// <summary>Event about the help window of a manager.</summary>
+  TCWSHelpFormEvent = procedure(Sender: TObject; AForm: TCWSHelpForm) of object;
+
   TCWSHelpManager = class(TComponent)
   private type
     THook = record
@@ -61,6 +64,7 @@ type
     FFormCaption: string;
     FHomeTopic: string;
     FStylePreset: TCWSHelpStylePreset;
+    FOnApplyStyle: TCWSHelpFormEvent;
     FActive: Boolean;
     FHandleF1: Boolean;
     FExternalProject: TCWSHelpProject;
@@ -84,6 +88,7 @@ type
     procedure Deactivate;
     procedure Reactivate;
     procedure ApplyCaption(AForm: TCWSHelpForm);
+    procedure ApplyStyle(AForm: TCWSHelpForm);
     function PrepareForm: TCWSHelpForm;
     procedure DisplayTopic(ATopic: TCWSHelpTopic; const AAnchor: string);
     procedure DisplayContents;
@@ -118,6 +123,10 @@ type
     /// <summary>The loaded project (external or owned) or nil while inactive.
     /// An external project is not owned; it overrides ResourceName / ContentPath.</summary>
     property Project: TCWSHelpProject read GetProject write SetProject;
+    /// <summary>Fires after StylePreset was loaded into the help window (before it
+    /// is first shown, and again when the preset or the project changes): apply
+    /// own colours to AForm.Container here.</summary>
+    property OnApplyStyle: TCWSHelpFormEvent read FOnApplyStyle write FOnApplyStyle;
   published
     /// <summary>Folder or .zip file with help.json and Markdown topics.</summary>
     property ContentPath: string read FContentPath write SetContentPath;
@@ -335,7 +344,7 @@ procedure TCWSHelpManager.SetStylePreset(const AValue: TCWSHelpStylePreset);
 begin
   FStylePreset := AValue;
   if FActive and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
-    TCWSHelpForm.Instance.Container.Viewer.StyleSheet.LoadPreset(AValue);
+    ApplyStyle(TCWSHelpForm.Instance);
 end;
 
 procedure TCWSHelpManager.SetActive(const AValue: Boolean);
@@ -601,6 +610,13 @@ begin
     AForm.Caption := GetProject.Title;
 end;
 
+procedure TCWSHelpManager.ApplyStyle(AForm: TCWSHelpForm);
+begin
+  AForm.Container.Viewer.StyleSheet.LoadPreset(FStylePreset);
+  if Assigned(FOnApplyStyle) then
+    FOnApplyStyle(Self, AForm);
+end;
+
 function TCWSHelpManager.PrepareForm: TCWSHelpForm;
 var
   LFresh: Boolean;
@@ -614,7 +630,7 @@ begin
   Result.Container.HomeTopic := FHomeTopic;
   if LFresh or (Result.Container.Project <> GetProject) then
   begin
-    Result.Container.Viewer.StyleSheet.LoadPreset(FStylePreset);
+    ApplyStyle(Result);
     Result.Container.Project := GetProject;
   end;
 end;

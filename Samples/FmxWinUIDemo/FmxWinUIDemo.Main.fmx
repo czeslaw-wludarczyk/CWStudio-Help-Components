@@ -1,0 +1,119 @@
+object MainForm: TMainForm
+  Left = 0
+  Top = 0
+  Caption = 'CWSHelp WinUI 3 demo'
+  ClientHeight = 720
+  ClientWidth = 1080
+  Position = ScreenCenter
+  Constraints.MinHeight = 400.000000000000000000
+  Constraints.MinWidth = 980.000000000000000000
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
+  OnKeyDown = FormKeyDown
+  TitleBar = TitleBar1
+  Backdrop = wbdMica
+  DesignerMasterStyle = 0
+  object TitleBar1: TCWSFMXTitleBar
+    Title = 'CWSHelp WinUI 3 demo'
+    Buttons = <>
+  end
+  object TopBar: TLayout
+    Align = Top
+    Position.Y = 32.0
+    Size.Width = 1080.000000000000000000
+    Size.Height = 52.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 1
+    object ThemeBox: TCWSFMXComboBox
+      Position.X = 12.0
+      Position.Y = 10.0
+      Size.Width = 120.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 0
+      Items.Strings = (
+        'System'
+        'Light'
+        'Dark')
+      ItemIndex = 0
+      OnChange = ThemeBoxChange
+    end
+    object AccentBox: TCWSFMXComboBox
+      Position.X = 140.0
+      Position.Y = 10.0
+      Size.Width = 150.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 1
+      Items.Strings = (
+        'System accent'
+        'Red'
+        'Green'
+        'Purple')
+      ItemIndex = 0
+      OnChange = AccentBoxChange
+    end
+    object HelpButton: TCWSFMXButton
+      Text = 'Help (F1)'
+      AutoSize = False
+      Position.X = 306.0
+      Position.Y = 10.0
+      Size.Width = 96.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 2
+      OnClick = HelpButtonClick
+    end
+    object Ctx100Button: TCWSFMXButton
+      Tag = 100
+      Text = 'Context 100'
+      AutoSize = False
+      Position.X = 410.0
+      Position.Y = 10.0
+      Size.Width = 100.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 3
+      OnClick = HelpButtonClick
+    end
+    object Ctx200Button: TCWSFMXButton
+      Tag = 200
+      Text = 'Context 200'
+      AutoSize = False
+      Position.X = 518.0
+      Position.Y = 10.0
+      Size.Width = 100.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 4
+      OnClick = HelpButtonClick
+    end
+    object CreditText: TCWSFMXTextBlock
+      Align = Right
+      Margins.Right = 16.0
+      AutoSize = False
+      Text = 'Uses CWStudio components by Czes'#322'aw W'#322'udarczyk'
+      Style = tbsCaption
+      Foreground = tfSecondary
+      TextAlignment = Trailing
+      VertAlignment = Center
+      Size.Width = 330.000000000000000000
+      Size.Height = 52.000000000000000000
+      Size.PlatformDefault = False
+    end
+  end
+  object Help: TCWSHelpContainer
+    Align = Client
+    Size.Width = 1080.000000000000000000
+    Size.Height = 636.000000000000000000
+    Size.PlatformDefault = False
+  end
+  object HelpManager: TCWSHelpManager
+    FormCaption = 'CWSHelp WinUI 3 demo - F1 help'
+    Active = True
+    Left = 40
+    Top = 8
+  end
+end

@@ -23,7 +23,7 @@ uses
   FMX.Objects, FMX.TextLayout,
   CWS.Help.Core.Types, CWS.Help.Core.Document, CWS.Help.Core.Layout,
   CWS.Help.Core.Project, CWS.Help.Core.Search, CWS.Help.Core.Viewer,
-  CWS.Help.Fmx.Canvas, CWS.Help.Fmx.Viewer;
+  CWS.Help.Fmx.Canvas, CWS.Help.Fmx.Viewer, CWS.Help.Fmx.Skin;
 
 const
   /// <summary>Default OutlineWidth.</summary>
@@ -31,9 +31,12 @@ const
 
 type
   /// <summary>Colour scheme of the container chrome. Auto follows the
-  /// background colour of the viewer style sheet (dark background = dark).</summary>
-  TCWSHelpChromeTheme = (cctAuto, cctLight, cctDark);
+  /// background colour of the viewer style sheet (dark background = dark);
+  /// Custom keeps the colours assigned to ChromePalette.</summary>
+  TCWSHelpChromeTheme = (cctAuto, cctLight, cctDark, cctCustom);
 
+  /// <summary>Colours of the container chrome. A transparent Panel shows the
+  /// form behind the toolbar and the left panel.</summary>
   TCWSHelpChromePalette = record
     Panel: TAlphaColor;
     InputBack: TAlphaColor;
@@ -139,6 +142,7 @@ type
     FResultIndex: Integer;
     FSelected: Boolean;
     FHot: Boolean;
+    FTextInset: Single;
     procedure SetSelected(const AValue: Boolean);
     procedure SetPalette(const AValue: TCWSHelpChromePalette);
     procedure DrawText(const ARect: TRectF; const AText: string; ABold: Boolean;
@@ -152,6 +156,8 @@ type
     procedure Fill(const AResult: TCWSHelpSearchResult; AIndex: Integer);
     property Palette: TCWSHelpChromePalette read FPalette write SetPalette;
     property ResultIndex: Integer read FResultIndex;
+    /// <summary>Extra room right of the text (for scroll bars over it).</summary>
+    property TextInset: Single read FTextInset write FTextInset;
     property Selected: Boolean read FSelected write SetSelected;
   end;
 
@@ -186,7 +192,11 @@ type
     FSearchBar: TLayout;
     FSearchEdit: TCWSHelpStyledEdit;
     FResultsInfo: TLabel;
+    FResultsPane: TLayout;
     FResultsBox: TVertScrollBox;
+    FScrollBarsClass: TCWSHelpScrollBarsClass;
+    FTreeBars: TCWSHelpScrollBars;
+    FResultsBars: TCWSHelpScrollBars;
     FSearchTimer: TTimer;
     FSplitter: TCWSHelpSplitter;
     FViewer: TCWSHelpViewer;
@@ -227,6 +237,11 @@ type
     function GetOutlineWidth: Integer;
     procedure SetOutlineWidth(const AValue: Integer);
     procedure SetChromeTheme(const AValue: TCWSHelpChromeTheme);
+    procedure SetChromePalette(const AValue: TCWSHelpChromePalette);
+    procedure SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
+    function OverlayInset: Single;
+    procedure BoxViewportChange(Sender: TObject; const AOldPosition, ANewPosition: TPointF;
+      const AContentSizeChanged: Boolean);
     function GetCurrentTopicId: string;
     function GetOwnsProject: Boolean;
     procedure ReleaseProject;
@@ -330,7 +345,11 @@ type
     /// <summary>Id of the current topic ('' when none is shown).</summary>
     property CurrentTopic: string read GetCurrentTopicId;
     property Topic: TCWSHelpTopic read FCurrentTopic;
-    property ChromePalette: TCWSHelpChromePalette read FPalette;
+    /// <summary>The colours in use. Assigning them sets ChromeTheme to cctCustom.</summary>
+    property ChromePalette: TCWSHelpChromePalette read FPalette write SetChromePalette;
+    /// <summary>Own scroll bars over the viewer, the contents tree and the search
+    /// results; nil (default) = FMX scroll bars.</summary>
+    property ScrollBarsClass: TCWSHelpScrollBarsClass read FScrollBarsClass write SetScrollBarsClass;
   published
     property Align;
     property Anchors;
@@ -406,7 +425,18 @@ uses
 type
   TStyledAccess = class(TStyledControl);
 
+  /// <summary>ICWSHelpScrollHost of an FMX scroll box (owned by the scroll bars).</summary>
+  TScrollBoxHost = class(TInterfacedObject, ICWSHelpScrollHost)
+  private
+    FBox: TCustomScrollBox;
+    procedure GetScrollInfo(AVertical: Boolean; out APosition, ARange, AViewport: Single);
+    procedure SetScrollPosition(AVertical: Boolean; APosition: Single);
+  public
+    constructor Create(ABox: TCustomScrollBox);
+  end;
+
 const
+  OverlayBarWidth = 16; // room for scroll bars over the tree and the results
   ResultHeight = 92;
   MaxResults = 100;
 
@@ -434,6 +464,57 @@ begin
   Result.Pressed := $FF4A4A4A;
   Result.Selected := $FF0B4F7D;
   Result.Accent := $FF4CC2FF;
+end;
+
+/// <summary>The FMX default font. The font of a canvas keeps what the control painted
+/// before has set (a symbol font, for example), so it must be assigned each time.</summary>
+function DefaultFontFamily: string;
+var
+  LFont: TFont;
+begin
+  LFont := TFont.Create;
+  try
+    Result := LFont.Family;
+  finally
+    LFont.Free;
+  end;
+end;
+
+{ TScrollBoxHost }
+
+constructor TScrollBoxHost.Create(ABox: TCustomScrollBox);
+begin
+  inherited Create;
+  FBox := ABox;
+end;
+
+procedure TScrollBoxHost.GetScrollInfo(AVertical: Boolean; out APosition, ARange,
+  AViewport: Single);
+begin
+  if AVertical then
+  begin
+    AViewport := FBox.ClientHeight;
+    APosition := FBox.ViewportPosition.Y - FBox.ContentBounds.Top;
+    ARange := Max(0, FBox.ContentBounds.Height - AViewport);
+  end
+  else
+  begin
+    AViewport := FBox.ClientWidth;
+    APosition := FBox.ViewportPosition.X - FBox.ContentBounds.Left;
+    ARange := Max(0, FBox.ContentBounds.Width - AViewport);
+  end;
+end;
+
+procedure TScrollBoxHost.SetScrollPosition(AVertical: Boolean; APosition: Single);
+var
+  LPosition, LRange, LViewport: Single;
+begin
+  GetScrollInfo(AVertical, LPosition, LRange, LViewport);
+  LPosition := EnsureRange(APosition, 0, LRange);
+  if AVertical then
+    FBox.ViewportPosition := PointF(FBox.ViewportPosition.X, FBox.ContentBounds.Top + LPosition)
+  else
+    FBox.ViewportPosition := PointF(FBox.ContentBounds.Left + LPosition, FBox.ViewportPosition.Y);
 end;
 
 { TCWSHelpStyledTreeView }
@@ -567,6 +648,7 @@ begin
     Canvas.Font.Style := [TFontStyle.fsBold]
   else
     Canvas.Font.Style := [];
+  Canvas.Font.Family := DefaultFontFamily;
   Canvas.Font.Size := 12;
   Canvas.FillText(LRect, FText, False, 1, [], TTextAlign.Center, TTextAlign.Center);
   if FUnderline and FActive then
@@ -692,12 +774,12 @@ begin
   LBoldFont := TFont.Create;
   LLayout := TTextLayoutManager.DefaultTextLayout.Create(Canvas);
   try
-    LBoldFont.Family := Canvas.Font.Family;
+    LBoldFont.Family := DefaultFontFamily;
     LBoldFont.Size := ASize;
     LBoldFont.Style := [TFontStyle.fsBold];
     LLayout.BeginUpdate;
     try
-      LLayout.Font.Family := Canvas.Font.Family;
+      LLayout.Font.Family := LBoldFont.Family;
       LLayout.Font.Size := ASize;
       if ABold then
         LLayout.Font.Style := [TFontStyle.fsBold]
@@ -729,7 +811,7 @@ end;
 procedure TCWSHelpResultItem.Paint;
 var
   LRect: TRectF;
-  LTop: Single;
+  LTop, LRight: Single;
 begin
   LRect := LocalRect;
   if FSelected or FHot then
@@ -743,14 +825,15 @@ begin
   Canvas.Stroke.Thickness := 1;
   Canvas.DrawLine(PointF(0, LRect.Bottom - 0.5), PointF(LRect.Right, LRect.Bottom - 0.5), 1);
   LTop := 6;
-  DrawText(RectF(10, LTop, LRect.Right - 8, LTop + 18), FTitle, True, FPalette.Text, 13, nil);
+  LRight := LRect.Right - Max(8, FTextInset);
+  DrawText(RectF(10, LTop, LRight, LTop + 18), FTitle, True, FPalette.Text, 13, nil);
   LTop := LTop + 19;
   if FHeading <> '' then
   begin
-    DrawText(RectF(10, LTop, LRect.Right - 8, LTop + 15), FHeading, False, FPalette.Accent, 11, nil);
+    DrawText(RectF(10, LTop, LRight, LTop + 15), FHeading, False, FPalette.Accent, 11, nil);
     LTop := LTop + 16;
   end;
-  DrawText(RectF(10, LTop, LRect.Right - 8, LRect.Bottom - 4), FSnippet, False, FPalette.TextDim,
+  DrawText(RectF(10, LTop, LRight, LRect.Bottom - 4), FSnippet, False, FPalette.TextDim,
     11, FMatches);
 end;
 
@@ -873,6 +956,7 @@ begin
   FTree.Align := TAlignLayout.Client;
   FTree.OnChange := TreeChange;
   FTree.OnStyled := TreeApplyStyle;
+  FTree.OnViewportPositionChange := BoxViewportChange;
 
   FSearchBar := TLayout.Create(Self);
   FSearchBar.Stored := False;
@@ -893,11 +977,16 @@ begin
   FResultsInfo.Height := 22;
   FResultsInfo.Margins.Left := 10;
   FResultsInfo.Margins.Right := 10;
+  FResultsPane := TLayout.Create(Self);
+  FResultsPane.Stored := False;
+  FResultsPane.Parent := FTabSearch;
+  FResultsPane.Align := TAlignLayout.Client;
   FResultsBox := TVertScrollBox.Create(Self);
   FResultsBox.Stored := False;
-  FResultsBox.Parent := FTabSearch;
+  FResultsBox.Parent := FResultsPane;
   FResultsBox.Align := TAlignLayout.Client;
   FResultsBox.ShowScrollBars := True;
+  FResultsBox.OnViewportPositionChange := BoxViewportChange;
 
   FSearchTimer := TTimer.Create(Self);
   FSearchTimer.Enabled := False;
@@ -1074,6 +1163,58 @@ begin
   end;
 end;
 
+procedure TCWSHelpContainer.SetChromePalette(const AValue: TCWSHelpChromePalette);
+begin
+  FPalette := AValue;
+  FChromeTheme := cctCustom;
+  ApplyChrome;
+end;
+
+{ ---- scroll bars ---- }
+
+procedure TCWSHelpContainer.SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
+var
+  LItem: TTreeViewItem;
+  LRow: TCWSHelpResultItem;
+begin
+  if AValue = FScrollBarsClass then
+    Exit;
+  FScrollBarsClass := AValue;
+  FViewer.ScrollBarsClass := AValue;
+  FreeAndNil(FTreeBars);
+  FreeAndNil(FResultsBars);
+  FTree.ShowScrollBars := AValue = nil;
+  FResultsBox.ShowScrollBars := AValue = nil;
+  FTree.BeginUpdate;
+  try
+    for LItem in FTreeItems.Values do
+      LItem.Margins.Right := OverlayInset;
+  finally
+    FTree.EndUpdate;
+  end;
+  for LRow in FResultRows do
+    LRow.TextInset := OverlayInset;
+  if AValue <> nil then
+  begin
+    FTreeBars := AValue.CreateFor(FTree, FTabContents, TScrollBoxHost.Create(FTree));
+    FResultsBars := AValue.CreateFor(FResultsBox, FResultsPane, TScrollBoxHost.Create(FResultsBox));
+  end;
+end;
+
+function TCWSHelpContainer.OverlayInset: Single;
+begin
+  Result := IfThen(FScrollBarsClass <> nil, OverlayBarWidth, 0);
+end;
+
+procedure TCWSHelpContainer.BoxViewportChange(Sender: TObject; const AOldPosition,
+  ANewPosition: TPointF; const AContentSizeChanged: Boolean);
+begin
+  if (Sender = FTree) and (FTreeBars <> nil) then
+    FTreeBars.ScrollChanged
+  else if (Sender = FResultsBox) and (FResultsBars <> nil) then
+    FResultsBars.ScrollChanged;
+end;
+
 { ---- project ---- }
 
 procedure TCWSHelpContainer.ReleaseProject;
@@ -1177,6 +1318,7 @@ begin
     LTitle := ATopic.Id;
   LItem.Text := LTitle;
   LItem.TagObject := ATopic;
+  LItem.Margins.Right := OverlayInset;
   ApplyTreeItemColors(LItem);
   TCWSHelpStyledTreeItem(LItem).OnStyled := ItemApplyStyle;
   LItem.Parent := AParent;
@@ -1663,6 +1805,7 @@ begin
       LRow := TCWSHelpResultItem.Create(Self);
       LRow.Stored := False;
       LRow.Palette := FPalette;
+      LRow.TextInset := OverlayInset;
       LRow.Fill(FResults[LIndex], LIndex);
       LRow.Align := TAlignLayout.Top;
       LRow.Position.Y := LIndex * ResultHeight;
@@ -1726,25 +1869,16 @@ end;
 { ---- chrome theme ---- }
 
 function TCWSHelpContainer.ResolveDark: Boolean;
-var
-  LColor: TAlphaColor;
-  LLuma: Single;
 begin
   case FChromeTheme of
     cctLight:
       Result := False;
     cctDark:
       Result := True;
+    cctCustom:
+      Result := not CWSHelpIsDarkColor(FPalette.Text); // the panel may be transparent
   else
-    LColor := FViewer.StyleSheet.Body.BackColor;
-    if CWSHelpIsNullColor(LColor) then
-      Result := False
-    else
-    begin
-      LLuma := (TAlphaColorRec(LColor).R * 0.299 + TAlphaColorRec(LColor).G * 0.587 +
-        TAlphaColorRec(LColor).B * 0.114) / 255;
-      Result := LLuma < 0.5;
-    end;
+    Result := CWSHelpIsDarkColor(FViewer.StyleSheet.Body.BackColor);
   end;
 end;
 
@@ -1868,10 +2002,11 @@ var
 
 begin
   FDark := ResolveDark;
-  if FDark then
-    FPalette := DarkPalette
-  else
-    FPalette := LightPalette;
+  if FChromeTheme <> cctCustom then
+    if FDark then
+      FPalette := DarkPalette
+    else
+      FPalette := LightPalette;
   SetBar(FToolbar, FPalette.Panel, False);
   SetBar(FCrumbBar, FPalette.Panel, True);
   SetBar(FLeftPanel, FPalette.Panel, False);

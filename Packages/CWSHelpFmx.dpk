@@ -37,6 +37,7 @@ requires
 contains
   CWS.Help.Fmx.Platform in '..\Source\Fmx\CWS.Help.Fmx.Platform.pas',
   CWS.Help.Fmx.Canvas in '..\Source\Fmx\CWS.Help.Fmx.Canvas.pas',
+  CWS.Help.Fmx.Skin in '..\Source\Fmx\CWS.Help.Fmx.Skin.pas',
   CWS.Help.Fmx.Viewer in '..\Source\Fmx\CWS.Help.Fmx.Viewer.pas',
   CWS.Help.Fmx.Container in '..\Source\Fmx\CWS.Help.Fmx.Container.pas',
   CWS.Help.Fmx.HelpForm in '..\Source\Fmx\CWS.Help.Fmx.HelpForm.pas';

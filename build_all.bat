@@ -1,5 +1,6 @@
 @echo off
-rem Builds and tests everything: Core (+ tests), VCL and FMX libraries and demos.
+rem Builds and tests everything: Core (+ tests), VCL and FMX libraries and demos, and
+rem the WinUI look when the CWStudio FMX Components Library is installed.
 setlocal
 set ROOT=%~dp0
 
@@ -9,6 +10,8 @@ echo ##### VCL #####
 call "%ROOT%build_vcl.bat" || goto :error
 echo ##### FMX #####
 call "%ROOT%build_fmx.bat" || goto :error
+echo ##### FMX WinUI look #####
+call "%ROOT%build_fmx_winui.bat" || goto :error
 
 echo.
 echo ALL BUILDS OK

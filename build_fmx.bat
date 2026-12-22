@@ -31,12 +31,12 @@ pushd "%ROOT%Source\Fmx"
 echo === Units Linux64 ===
 dcclinux64 -B -Q -W+ -H+ %NS% -U..\Core;"%LIB%\linux64\release" -N0..\..\build\Fmx\Linux64 -NO..\..\build\Fmx\Linux64 CWS.Help.Fmx.Platform.pas || goto :error
 if exist "%LIB%\linux64\release\FMX.Graphics.dcu" (
-  dcclinux64 -B -Q -W+ -H+ %NS% -U..\Core;"%LIB%\linux64\release" -N0..\..\build\Fmx\Linux64 -NO..\..\build\Fmx\Linux64 CWS.Help.Fmx.Canvas.pas CWS.Help.Fmx.Viewer.pas CWS.Help.Fmx.Container.pas CWS.Help.Fmx.HelpForm.pas || goto :error
+  dcclinux64 -B -Q -W+ -H+ %NS% -U..\Core;"%LIB%\linux64\release" -N0..\..\build\Fmx\Linux64 -NO..\..\build\Fmx\Linux64 CWS.Help.Fmx.Canvas.pas CWS.Help.Fmx.Skin.pas CWS.Help.Fmx.Viewer.pas CWS.Help.Fmx.Container.pas CWS.Help.Fmx.HelpForm.pas || goto :error
 ) else (
   echo NOTE: FMX for Linux64 is not installed ^(FMXLinux add-on^); only the platform unit was compiled.
 )
 echo === Units macOS ARM64 ===
-dccosxarm64 -B -Q -W+ -H+ %NS% -U..\Core;"%LIB%\osxarm64\release" -N0..\..\build\Fmx\OSXARM64 -NO..\..\build\Fmx\OSXARM64 CWS.Help.Fmx.Platform.pas CWS.Help.Fmx.Canvas.pas CWS.Help.Fmx.Viewer.pas CWS.Help.Fmx.Container.pas CWS.Help.Fmx.HelpForm.pas || goto :error
+dccosxarm64 -B -Q -W+ -H+ %NS% -U..\Core;"%LIB%\osxarm64\release" -N0..\..\build\Fmx\OSXARM64 -NO..\..\build\Fmx\OSXARM64 CWS.Help.Fmx.Platform.pas CWS.Help.Fmx.Canvas.pas CWS.Help.Fmx.Skin.pas CWS.Help.Fmx.Viewer.pas CWS.Help.Fmx.Container.pas CWS.Help.Fmx.HelpForm.pas || goto :error
 popd
 echo FMX BUILD OK
 exit /b 0
