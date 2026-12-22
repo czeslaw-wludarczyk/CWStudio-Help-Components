@@ -30,7 +30,7 @@ use Ctrl+Plus / Ctrl+Minus or Ctrl+wheel to zoom.
 ```pascal
 procedure TForm1.ButtonClick(Sender: TObject);
 begin
-  HelpContainer.NavigateTo('fmx-second', 'details');
+  HelpContainer.GoTopic('fmx-second', 'details');
 end;
 ```
 

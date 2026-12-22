@@ -20,13 +20,12 @@ uses
   System.SysUtils, System.Classes, System.Types, System.UITypes,
   Winapi.Windows, Winapi.Messages,
   Vcl.Controls, Vcl.Forms,
-  CWS.Help.Core.Project, CWS.Help.Core.HelpSystem,
+  CWS.Help.Core.Style, CWS.Help.Core.Project, CWS.Help.Core.HelpSystem,
   CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Container;
 
 type
-  /// <summary>Look of the viewer inside the help form.</summary>
-  TCWSHelpFormStyle = (hfsLight, hfsDark, hfsFollowVclStyle);
-
+  /// <summary>Help window with a TCWSHelpContainer. Use Instance to get the
+  /// shared window; free it with ReleaseInstance (done in finalization).</summary>
   TCWSHelpForm = class(TForm)
   private class var
     FInstance: TCWSHelpForm;
@@ -47,6 +46,8 @@ type
     class function HasInstance: Boolean;
     /// <summary>Frees the singleton (safe when none exists).</summary>
     class procedure ReleaseInstance;
+    /// <summary>Shows the window (restores / activates it when already open).</summary>
+    procedure Display;
     property Container: TCWSHelpContainer read FContainer;
   end;
 
@@ -57,7 +58,9 @@ type
     FContentPath: string;
     FResourceName: string;
     FFormCaption: string;
-    FStyleSheet: TCWSHelpFormStyle;
+    FHomeTopic: string;
+    FStylePreset: TCWSHelpStylePreset;
+    FFollowVclStyle: Boolean;
     FActive: Boolean;
     FExternalProject: TCWSHelpProject;
     FOwnedProject: TCWSHelpProject;
@@ -66,28 +69,36 @@ type
     procedure SetContentPath(const AValue: string);
     procedure SetResourceName(const AValue: string);
     procedure SetFormCaption(const AValue: string);
-    procedure SetStyleSheet(AValue: TCWSHelpFormStyle);
+    procedure SetHomeTopic(const AValue: string);
+    procedure SetStylePreset(AValue: TCWSHelpStylePreset);
+    procedure SetFollowVclStyle(AValue: Boolean);
     procedure SetActive(AValue: Boolean);
     procedure Activate;
     procedure Deactivate;
     procedure Reactivate;
     procedure LoadProject;
     procedure ReleaseOwnedProject;
+    procedure ApplyCaption(AForm: TCWSHelpForm);
     procedure ApplyStyle(AContainer: TCWSHelpContainer);
     function PrepareForm: TCWSHelpForm;
     procedure DisplayTopic(ATopic: TCWSHelpTopic; const AAnchor: string);
+    procedure DisplayContents;
   protected
     procedure Loaded; override;
   public
     destructor Destroy; override;
     /// <summary>Shows the help window at the home topic (or keeps the current topic).</summary>
     function ShowHelp: Boolean;
-    /// <summary>Topic reference: "id", "id#anchor", "topic:id#anchor", keyword.</summary>
+    /// <summary>Shows a topic: "id", "id#anchor", "topic:id#anchor" or a keyword.</summary>
     function ShowTopic(const ARef: string): Boolean;
     /// <summary>Topic that declares the help context.</summary>
     function ShowContext(AContext: Integer): Boolean;
     /// <summary>Opens the help window on the Search tab.</summary>
     function ShowSearch(const AText: string = ''): Boolean;
+    /// <summary>F1 for AControl: nearest HelpContext / HelpKeyword up the
+    /// parent chain, else ShowHelp. Returns False when nothing was shown. (The
+    /// VCL routes the F1 key itself; use this for help buttons.)</summary>
+    function ShowHelpFor(AControl: TControl): Boolean;
     /// <summary>Hides the help window (when it exists).</summary>
     procedure HideHelp;
     /// <summary>The loaded project (external or owned) or nil while inactive.</summary>
@@ -97,9 +108,16 @@ type
     property ContentPath: string read FContentPath write SetContentPath;
     /// <summary>RCDATA resource name of a zip archive (takes precedence over ContentPath).</summary>
     property ResourceName: string read FResourceName write SetResourceName;
+    /// <summary>Caption of the help window; '' = title of the project.</summary>
     property FormCaption: string read FFormCaption write SetFormCaption;
-    property StyleSheet: TCWSHelpFormStyle read FStyleSheet write SetStyleSheet default hfsLight;
-    /// <summary>Loads the project and registers it with the help system.</summary>
+    /// <summary>Topic id shown by ShowHelp; '' = home topic of the project.</summary>
+    property HomeTopic: string read FHomeTopic write SetHomeTopic;
+    /// <summary>Look of the help window (style sheet preset of the viewer).</summary>
+    property StylePreset: TCWSHelpStylePreset read FStylePreset write SetStylePreset default hspLight;
+    /// <summary>The viewer follows the active VCL style; overrides StylePreset.</summary>
+    property FollowVclStyle: Boolean read FFollowVclStyle write SetFollowVclStyle default False;
+    /// <summary>Loads the project and registers it with the help system. Can be
+    /// True without any content; the ShowXxx methods return False then.</summary>
     property Active: Boolean read FActive write SetActive default False;
   end;
 
@@ -107,7 +125,7 @@ implementation
 
 uses
   System.IOUtils,
-  CWS.Help.Core.Content, CWS.Help.Core.Style;
+  CWS.Help.Core.Content;
 
 { TCWSHelpForm }
 
@@ -155,6 +173,14 @@ begin
   if FInstance <> nil then
     FInstance.Free;
   FInstance := nil;
+end;
+
+procedure TCWSHelpForm.Display;
+begin
+  if WindowState = wsMinimized then
+    WindowState := wsNormal;
+  Show;
+  BringToFront;
 end;
 
 procedure TCWSHelpForm.RememberBounds;
@@ -252,13 +278,27 @@ end;
 procedure TCWSHelpManager.SetFormCaption(const AValue: string);
 begin
   FFormCaption := AValue;
-  if (FActive) and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
-    TCWSHelpForm.Instance.Caption := AValue;
+  if FActive and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
+    ApplyCaption(TCWSHelpForm.Instance);
 end;
 
-procedure TCWSHelpManager.SetStyleSheet(AValue: TCWSHelpFormStyle);
+procedure TCWSHelpManager.SetHomeTopic(const AValue: string);
 begin
-  FStyleSheet := AValue;
+  FHomeTopic := AValue;
+  if FActive and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
+    TCWSHelpForm.Instance.Container.HomeTopic := AValue;
+end;
+
+procedure TCWSHelpManager.SetStylePreset(AValue: TCWSHelpStylePreset);
+begin
+  FStylePreset := AValue;
+  if FActive and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
+    ApplyStyle(TCWSHelpForm.Instance.Container);
+end;
+
+procedure TCWSHelpManager.SetFollowVclStyle(AValue: Boolean);
+begin
+  FFollowVclStyle := AValue;
   if FActive and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
     ApplyStyle(TCWSHelpForm.Instance.Container);
 end;
@@ -315,9 +355,7 @@ begin
     end;
   end
   else if FContentPath <> '' then
-    FOwnedProject := TCWSHelpProject.CreateFromPath(FContentPath)
-  else
-    raise ECWSHelpProjectError.Create('TCWSHelpManager: set ContentPath, ResourceName or Project');
+    FOwnedProject := TCWSHelpProject.CreateFromPath(FContentPath);
 end;
 
 procedure TCWSHelpManager.Activate;
@@ -334,6 +372,11 @@ begin
     begin
       LSelf.DisplayTopic(ATopic, AAnchor);
     end);
+  LViewer.OnShowTableOfContents :=
+    procedure
+    begin
+      LSelf.DisplayContents;
+    end;
   LViewer.OnShowSearch :=
     procedure(const AText: string)
     begin
@@ -368,22 +411,19 @@ begin
   ReleaseOwnedProject;
 end;
 
+procedure TCWSHelpManager.ApplyCaption(AForm: TCWSHelpForm);
+begin
+  if FFormCaption <> '' then
+    AForm.Caption := FFormCaption
+  else if GetProject <> nil then
+    AForm.Caption := GetProject.Title;
+end;
+
 procedure TCWSHelpManager.ApplyStyle(AContainer: TCWSHelpContainer);
 begin
-  case FStyleSheet of
-    hfsLight:
-      begin
-        AContainer.Viewer.FollowVclStyle := False;
-        AContainer.Viewer.StyleSheet.LoadPreset(hspLight);
-      end;
-    hfsDark:
-      begin
-        AContainer.Viewer.FollowVclStyle := False;
-        AContainer.Viewer.StyleSheet.LoadPreset(hspDark);
-      end;
-    hfsFollowVclStyle:
-      AContainer.Viewer.FollowVclStyle := True;
-  end;
+  AContainer.Viewer.FollowVclStyle := FFollowVclStyle;
+  if not FFollowVclStyle then
+    AContainer.Viewer.StyleSheet.LoadPreset(FStylePreset);
 end;
 
 function TCWSHelpManager.PrepareForm: TCWSHelpForm;
@@ -392,11 +432,9 @@ begin
   if (GetProject = nil) or not FActive then
     Exit;
   Result := TCWSHelpForm.Instance;
-  if FFormCaption <> '' then
-    Result.Caption := FFormCaption
-  else
-    Result.Caption := GetProject.Title;
+  ApplyCaption(Result);
   ApplyStyle(Result.Container);
+  Result.Container.HomeTopic := FHomeTopic;
   if Result.Container.Project <> GetProject then
     Result.Container.Project := GetProject;
 end;
@@ -410,10 +448,19 @@ begin
     Exit;
   LForm.Container.GoTopic(ATopic, AAnchor);
   LForm.Container.ShowContentsTab;
-  if LForm.WindowState = wsMinimized then
-    LForm.WindowState := wsNormal;
-  LForm.Show;
-  LForm.BringToFront;
+  LForm.Display;
+end;
+
+procedure TCWSHelpManager.DisplayContents;
+var
+  LForm: TCWSHelpForm;
+begin
+  LForm := PrepareForm;
+  if LForm = nil then
+    Exit;
+  LForm.Container.GoHome;
+  LForm.Container.ShowContentsTab;
+  LForm.Display;
 end;
 
 function TCWSHelpManager.ShowHelp: Boolean;
@@ -426,22 +473,29 @@ begin
   begin
     if LForm.Container.Topic = nil then
       LForm.Container.GoHome;
-    if LForm.WindowState = wsMinimized then
-      LForm.WindowState := wsNormal;
-    LForm.Show;
-    LForm.BringToFront;
+    LForm.Display;
   end;
 end;
 
 function TCWSHelpManager.ShowTopic(const ARef: string): Boolean;
 var
   LTopic: TCWSHelpTopic;
+  LTopics: TArray<TCWSHelpTopic>;
   LAnchor: string;
 begin
-  Result := (GetProject <> nil) and FActive and
-    GetProject.ResolveTopicRef(ARef, LTopic, LAnchor);
-  if Result then
-    DisplayTopic(LTopic, LAnchor);
+  Result := False;
+  if (GetProject = nil) or not FActive then
+    Exit;
+  if not GetProject.ResolveTopicRef(ARef, LTopic, LAnchor) then
+  begin
+    LTopics := GetProject.FindByKeyword(ARef);
+    if Length(LTopics) = 0 then
+      Exit;
+    LTopic := LTopics[0];
+    LAnchor := '';
+  end;
+  DisplayTopic(LTopic, LAnchor);
+  Result := True;
 end;
 
 function TCWSHelpManager.ShowContext(AContext: Integer): Boolean;
@@ -467,12 +521,32 @@ begin
   begin
     if LForm.Container.Topic = nil then
       LForm.Container.GoHome;
-    if LForm.WindowState = wsMinimized then
-      LForm.WindowState := wsNormal;
-    LForm.Show;
-    LForm.BringToFront;
+    LForm.Display;
     LForm.Container.ShowSearchTab(AText);
   end;
+end;
+
+function TCWSHelpManager.ShowHelpFor(AControl: TControl): Boolean;
+var
+  LControl: TControl;
+begin
+  LControl := AControl;
+  while LControl <> nil do
+  begin
+    if (LControl.HelpContext <> 0) and
+      ((LControl.HelpType = htContext) or (LControl.HelpKeyword = '')) then
+    begin
+      if ShowContext(LControl.HelpContext) then
+        Exit(True);
+    end
+    else if LControl.HelpKeyword <> '' then
+    begin
+      if CWSHelpShowKeyword(LControl.HelpKeyword) then
+        Exit(True);
+    end;
+    LControl := LControl.Parent;
+  end;
+  Result := ShowHelp;
 end;
 
 procedure TCWSHelpManager.HideHelp;

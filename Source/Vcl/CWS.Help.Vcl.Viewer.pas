@@ -15,19 +15,10 @@ uses
   Vcl.Controls, Vcl.Graphics, Vcl.Forms, Vcl.Clipbrd,
   CWS.Help.Core.Types, CWS.Help.Core.Document, CWS.Help.Core.Parser,
   CWS.Help.Core.Style, CWS.Help.Core.Canvas, CWS.Help.Core.Layout,
-  CWS.Help.Core.Layout.Types, CWS.Help.Core.Project, CWS.Help.Vcl.Canvas;
+  CWS.Help.Core.Layout.Types, CWS.Help.Core.Project, CWS.Help.Core.Viewer,
+  CWS.Help.Vcl.Canvas;
 
 type
-  /// <summary>Fired when a link is clicked. Set AHandled to True to suppress
-  /// the default behaviour.</summary>
-  TCWSHelpLinkClickEvent = procedure(Sender: TObject; const ATarget: TCWSHelpLinkTarget;
-    var AHandled: Boolean) of object;
-  /// <summary>Fired for "topic:name#anchor" links (when not handled earlier).</summary>
-  TCWSHelpTopicLinkEvent = procedure(Sender: TObject; const ATopic, AAnchor: string) of object;
-  /// <summary>Fired for "app:action?name=value" links. AParams holds Name=Value pairs.</summary>
-  TCWSHelpAppLinkEvent = procedure(Sender: TObject; const AAction: string;
-    AParams: TStrings) of object;
-
   TCWSHelpViewer = class(TCustomControl)
   private
     FLines: TStringList;
@@ -180,6 +171,10 @@ type
     procedure ScrollToTop;
     /// <summary>Scrolls to a position in logical pixels (clamped).</summary>
     procedure ScrollTo(AX, AY: Single);
+    /// <summary>Scrolls by a distance in logical pixels (clamped). Vertical
+    /// scrolling is animated when SmoothScrolling is True. (Hides
+    /// TWinControl.ScrollBy, which moves child controls.)</summary>
+    procedure ScrollBy(ADX, ADY: Single);
     /// <summary>Searches the document, highlights all matches, selects and
     /// shows the first one. Returns the number of matches.</summary>
     function FindText(const AText: string; AOptions: TCWSHelpFindOptions = []): Integer;
@@ -217,8 +212,8 @@ type
     property WrapCodeBlocks: Boolean read FWrapCodeBlocks write SetWrapCodeBlocks default False;
     /// <summary>Syntax highlighting of fenced code blocks that declare a language.</summary>
     property HighlightCode: Boolean read FHighlightCode write SetHighlightCode default True;
-    /// <summary>Zoom in percent (25..500).</summary>
-    property Zoom: Integer read FZoom write SetZoom default 100;
+    /// <summary>Zoom in percent (CWSHelpMinZoom..CWSHelpMaxZoom, 25..500).</summary>
+    property Zoom: Integer read FZoom write SetZoom default CWSHelpDefaultZoom;
     property RenderMode: TCWSHelpRenderMode read FRenderMode write SetRenderMode default hrmAuto;
     /// <summary>Derives body colours (and light/dark preset) from the active VCL style.</summary>
     property FollowVclStyle: Boolean read FFollowVclStyle write SetFollowVclStyle default False;
@@ -227,6 +222,8 @@ type
     property OnLinkClick: TCWSHelpLinkClickEvent read FOnLinkClick write FOnLinkClick;
     property OnTopicLink: TCWSHelpTopicLinkEvent read FOnTopicLink write FOnTopicLink;
     property OnAppLink: TCWSHelpAppLinkEvent read FOnAppLink write FOnAppLink;
+    /// <summary>Supplies an image as file name or stream (the viewer frees the
+    /// stream, see TCWSHelpResolveImageEvent).</summary>
     property OnResolveImage: TCWSHelpResolveImageEvent read FOnResolveImage write FOnResolveImage;
     /// <summary>Fired after a new document was parsed.</summary>
     property OnDocumentChange: TNotifyEvent read FOnDocumentChange write FOnDocumentChange;
@@ -241,28 +238,31 @@ type
     property TabOrder;
     property TabStop default True;
     property Visible;
+    property OnClick;
     property OnContextPopup;
+    property OnDblClick;
     property OnEnter;
     property OnExit;
     property OnKeyDown;
     property OnKeyUp;
     property OnMouseDown;
+    property OnMouseEnter;
+    property OnMouseLeave;
     property OnMouseMove;
     property OnMouseUp;
+    property OnMouseWheel;
     property OnResize;
   end;
 
 implementation
 
 uses
-  System.IOUtils, System.NetEncoding, Winapi.ShellAPI, Vcl.Direct2D, Vcl.Themes;
+  System.IOUtils, Winapi.ShellAPI, Vcl.Direct2D, Vcl.Themes;
 
 const
   TimerSmooth = 1;
   TimerAutoScroll = 2;
   LineScrollStep = 16;
-  MinZoom = 25;
-  MaxZoom = 500;
   DragThreshold = 4;
   D2DERR_RECREATE_TARGET = HRESULT($8899000C);
 
@@ -277,7 +277,7 @@ begin
   Width := 400;
   Height := 300;
   FBorderStyle := bsSingle;
-  FZoom := 100;
+  FZoom := CWSHelpDefaultZoom;
   FHighlightCode := True;
   FOwnsDocument := True;
   FSmoothScrolling := True;
@@ -416,7 +416,7 @@ end;
 
 procedure TCWSHelpViewer.SetZoom(AValue: Integer);
 begin
-  AValue := EnsureRange(AValue, MinZoom, MaxZoom);
+  AValue := CWSHelpClampZoom(AValue);
   if FZoom <> AValue then
   begin
     FZoom := AValue;
@@ -806,7 +806,7 @@ end;
 procedure TCWSHelpViewer.Clear;
 begin
   FLines.Clear;
-  if FProject <> nil then
+  if (FProject <> nil) or not FOwnsDocument then
     LoadDocument(nil);
 end;
 
@@ -943,6 +943,24 @@ begin
     UpdateScrollBars;
     Invalidate;
   end;
+end;
+
+procedure TCWSHelpViewer.ScrollBy(ADX, ADY: Single);
+var
+  LTargetY: Single;
+begin
+  EnsureLayout;
+  // relative to the target of a running animation
+  LTargetY := EnsureRange(FTargetY + ADY, 0, GetMaxScrollY);
+  if ADX <> 0 then
+    ScrollTo(FScrollX + ADX, FScrollY);
+  if FSmoothScrolling and HandleAllocated and (LTargetY <> FScrollY) then
+  begin
+    FTargetY := LTargetY;
+    StartSmoothTimer;
+  end
+  else
+    ScrollTo(FScrollX, LTargetY);
 end;
 
 procedure TCWSHelpViewer.ScrollToTop;
@@ -1121,14 +1139,9 @@ begin
     LLines := 3;
   LStep := -WheelDelta / WHEEL_DELTA * LLines * LineScrollStep;
   if ssShift in Shift then
-    ScrollTo(FScrollX + LStep, FScrollY)
-  else if FSmoothScrolling then
-  begin
-    FTargetY := EnsureRange(FTargetY + LStep, 0, GetMaxScrollY);
-    StartSmoothTimer;
-  end
+    ScrollBy(LStep, 0)
   else
-    ScrollTo(FScrollX, FScrollY + LStep);
+    ScrollBy(0, LStep);
 end;
 
 procedure TCWSHelpViewer.EnsureRectVisible(const ARect: TRectF);
@@ -1301,8 +1314,6 @@ end;
 procedure TCWSHelpViewer.DefaultLinkAction(const ATarget: TCWSHelpLinkTarget);
 var
   LParams: TStringList;
-  LPair, LName, LValue: string;
-  LEq: Integer;
   LPath: string;
 begin
   case ATarget.Kind of
@@ -1318,23 +1329,7 @@ begin
       begin
         LParams := TStringList.Create;
         try
-          for LPair in ATarget.Params.Split(['&']) do
-          begin
-            if LPair = '' then
-              Continue;
-            LEq := Pos('=', LPair);
-            if LEq > 0 then
-            begin
-              LName := TNetEncoding.URL.Decode(Copy(LPair, 1, LEq - 1));
-              LValue := TNetEncoding.URL.Decode(Copy(LPair, LEq + 1, MaxInt));
-            end
-            else
-            begin
-              LName := TNetEncoding.URL.Decode(LPair);
-              LValue := '';
-            end;
-            LParams.Values[LName] := LValue;
-          end;
+          CWSHelpParseLinkParams(ATarget.Params, LParams);
           FOnAppLink(Self, ATarget.Action, LParams);
         finally
           LParams.Free;
@@ -1438,17 +1433,17 @@ end;
 
 procedure TCWSHelpViewer.ZoomIn;
 begin
-  Zoom := Zoom + IfThen(Zoom >= 200, 50, 10);
+  Zoom := CWSHelpZoomIn(Zoom);
 end;
 
 procedure TCWSHelpViewer.ZoomOut;
 begin
-  Zoom := Zoom - IfThen(Zoom > 200, 50, 10);
+  Zoom := CWSHelpZoomOut(Zoom);
 end;
 
 procedure TCWSHelpViewer.ZoomReset;
 begin
-  Zoom := 100;
+  Zoom := CWSHelpDefaultZoom;
 end;
 
 { Search }

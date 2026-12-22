@@ -4,13 +4,20 @@ unit FmxDemo.Main;
   highlighting, dark / light chrome, content from a folder or from a zip and
   F1 context help through TCWSHelpManager.
 
-  Command line (all optional, used for automated checks):
-    topic=<ref[#anchor]>   open a topic
-    search=<text>          open the Search tab and run the query
-    dark                   start with the dark style sheet
-    zip                    use Samples\HelpPack.zip
-    f1=<control name>      focus that control and press the real F1 key
-    autoclose=<ms>         close the demo after that time (automated checks) }
+  Command line (all optional, used for automated checks; the VCL demo has the
+  same switches):
+    -topic=<ref[#anchor]>  open a topic
+    -find=<text>           find text in the current topic
+    -scroll=<n>            scroll to n logical pixels
+    -zoom=<percent>        zoom of the viewer
+    -search=<text>         open the Search tab and run the query
+    -open=<n>              open search result n (0-based)
+    -helpsearch=<text>     open the help window on the Search tab
+    -dark                  start with the dark style sheet
+    -zip                   use Samples\HelpPack.zip
+    -f1=<n | name>         focus the control with HelpContext n (or with that
+                           name) and press the real F1 key (Windows)
+    -autoclose=<ms>        close the demo after that time }
 
 interface
 
@@ -44,12 +51,15 @@ type
     FScriptTimer: TTimer;
     FScriptStep: Integer;
     FCloseAfter: Integer;
-    FF1Control: string;
+    FF1Control: TControl;
     FFolder: string;
     FZipFile: string;
-    procedure HelpAppLink(Sender: TObject; const Action: string; Params: TStrings);
+    procedure HelpAppLink(Sender: TObject; const AAction: string; AParams: TStrings);
+    procedure HelpTopicChange(Sender: TObject; const ATopic: string);
     procedure FindSamples;
     function SwitchValue(const AName: string; out AValue: string): Boolean;
+    function FindF1Control(const AValue: string): TControl;
+    procedure PressF1;
     procedure UseContent(AZip: Boolean);
     procedure ApplyDark;
     procedure ScriptTick(Sender: TObject);
@@ -98,21 +108,35 @@ var
   LIndex: Integer;
   LArg: string;
 begin
+  AValue := '';
   for LIndex := 1 to ParamCount do
   begin
     LArg := ParamStr(LIndex);
-    if SameText(LArg, AName) then
-    begin
-      AValue := '';
+    if SameText(LArg, '-' + AName) then
       Exit(True);
-    end;
-    if LArg.StartsWith(AName + '=', True) then
+    if LArg.StartsWith('-' + AName + '=', True) then
     begin
-      AValue := LArg.Substring(AName.Length + 1);
+      AValue := LArg.Substring(AName.Length + 2);
       Exit(True);
     end;
   end;
   Result := False;
+end;
+
+function TMainForm.FindF1Control(const AValue: string): TControl;
+var
+  LIndex, LContext: Integer;
+begin
+  if TryStrToInt(AValue, LContext) and (LContext <> 0) then
+  begin
+    for LIndex := 0 to ComponentCount - 1 do
+      if (Components[LIndex] is TStyledControl) and
+        (TStyledControl(Components[LIndex]).HelpContext = LContext) then
+        Exit(TControl(Components[LIndex]));
+  end
+  else if FindComponent(AValue) is TControl then
+    Exit(TControl(FindComponent(AValue)));
+  Result := nil;
 end;
 
 procedure TMainForm.UseContent(AZip: Boolean);
@@ -133,6 +157,7 @@ var
 begin
   FindSamples;
   Help.OnAppLink := HelpAppLink;
+  Help.OnTopicChange := HelpTopicChange;
   ZipCheck.Enabled := TFile.Exists(FZipFile);
   if SwitchValue('dark', LValue) then
     DarkCheck.IsChecked := True;
@@ -140,14 +165,23 @@ begin
     ZipCheck.IsChecked := True
   else
     UseContent(False);
+  if SwitchValue('zoom', LValue) then
+    Help.Viewer.Zoom := StrToIntDef(LValue, 100);
   if SwitchValue('topic', LValue) then
-    Help.NavigateTo(LValue);
+    Help.GoTopic(LValue);
+  if SwitchValue('find', LValue) then
+    Help.Viewer.FindText(LValue);
+  if SwitchValue('scroll', LValue) then
+    Help.Viewer.ScrollTo(0, StrToIntDef(LValue, 0));
   if SwitchValue('search', LValue) then
-    Help.ShowSearch(LValue);
+    Help.ShowSearchTab(LValue);
+  if SwitchValue('open', LValue) then
+    Help.OpenSearchResult(StrToIntDef(LValue, 0));
   if SwitchValue('autoclose', LValue) then
     FCloseAfter := StrToIntDef(LValue, 0);
-  SwitchValue('f1', FF1Control);
-  if (FCloseAfter > 0) or (FF1Control <> '') then
+  if SwitchValue('f1', LValue) then
+    FF1Control := FindF1Control(LValue);
+  if (FCloseAfter > 0) or (FF1Control <> nil) or SwitchValue('helpsearch', LValue) then
   begin
     FScriptTimer := TTimer.Create(Self);
     FScriptTimer.Interval := 700;
@@ -155,9 +189,15 @@ begin
   end;
 end;
 
-procedure TMainForm.HelpAppLink(Sender: TObject; const Action: string; Params: TStrings);
+procedure TMainForm.HelpAppLink(Sender: TObject; const AAction: string; AParams: TStrings);
 begin
-  ShowMessage('app: action "' + Action + '", params: ' + Params.CommaText);
+  ShowMessage('Application action: ' + AAction + sLineBreak + 'Parameters:' + sLineBreak +
+    AParams.Text);
+end;
+
+procedure TMainForm.HelpTopicChange(Sender: TObject; const ATopic: string);
+begin
+  Caption := 'CWSHelp FMX demo - ' + ATopic;
 end;
 
 procedure TMainForm.ApplyDark;
@@ -194,34 +234,42 @@ begin
   UseContent(ZipCheck.IsChecked);
 end;
 
+procedure TMainForm.PressF1;
+begin
+  {$IFDEF MSWINDOWS}
+  if GetForegroundWindow = FmxHandleToHWND(Handle) then
+  begin
+    keybd_event(VK_F1, 0, 0, 0);
+    keybd_event(VK_F1, 0, KEYEVENTF_KEYUP, 0);
+    Exit;
+  end;
+  {$ENDIF}
+  // another application is in front: never send it the key
+  Caption := Caption + ' (F1 simulated)';
+  HelpManager.ShowHelpFor(FF1Control);
+end;
+
 procedure TMainForm.ScriptTick(Sender: TObject);
 var
-  LControl: TComponent;
+  LValue: string;
 begin
   Inc(FScriptStep);
   if FScriptStep = 1 then
   begin
-    if FF1Control <> '' then
+    if SwitchValue('helpsearch', LValue) then
+      HelpManager.ShowSearch(LValue);
+    if FF1Control <> nil then
     begin
-      LControl := FindComponent(FF1Control);
-      if LControl is TControl then
-      begin
-        TControl(LControl).SetFocus;
-        {$IFDEF MSWINDOWS}
-        SetForegroundWindow(FmxHandleToHWND(Handle));
-        {$ENDIF}
-      end;
+      FF1Control.SetFocus;
+      {$IFDEF MSWINDOWS}
+      SetForegroundWindow(FmxHandleToHWND(Handle));
+      {$ENDIF}
     end;
   end
   else if FScriptStep = 2 then
   begin
-    {$IFDEF MSWINDOWS}
-    if FF1Control <> '' then
-    begin
-      keybd_event(VK_F1, 0, 0, 0);
-      keybd_event(VK_F1, 0, KEYEVENTF_KEYUP, 0);
-    end;
-    {$ENDIF}
+    if FF1Control <> nil then
+      PressF1;
   end
   else if (FCloseAfter > 0) and (FScriptStep * Integer(FScriptTimer.Interval) >= FCloseAfter) then
   begin

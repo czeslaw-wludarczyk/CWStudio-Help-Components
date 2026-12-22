@@ -17,16 +17,11 @@ uses
   System.Generics.Collections,
   Winapi.Windows, Winapi.D2D1,
   Vcl.Graphics,
-  CWS.Help.Core.Types, CWS.Help.Core.Canvas;
+  CWS.Help.Core.Types, CWS.Help.Core.Canvas, CWS.Help.Core.Viewer;
 
 type
   /// <summary>Selects the rendering back end of the viewer.</summary>
   TCWSHelpRenderMode = (hrmAuto, hrmDirect2D, hrmGDI);
-
-  /// <summary>Lets the application supply an image: set AFileName or AStream
-  /// (the provider frees AStream).</summary>
-  TCWSHelpResolveImageEvent = procedure(Sender: TObject; const ASource: string;
-    var AFileName: string; var AStream: TStream) of object;
 
   /// <summary>Image backed by a TWICImage. Owns the WIC image.</summary>
   TCWSHelpVclImage = class(TInterfacedObject, ICWSHelpImage)
@@ -330,10 +325,10 @@ begin
   LStream := nil;
   if Assigned(FOnResolve) then
   begin
-    FOnResolve(FOwner, ASource, LFileName, LStream);
-    if LStream <> nil then
     try
-      Result := TCWSHelpVclImage.FromStream(LStream);
+      FOnResolve(FOwner, ASource, LFileName, LStream);
+      if LStream <> nil then
+        Result := TCWSHelpVclImage.FromStream(LStream);
     finally
       LStream.Free;
     end;

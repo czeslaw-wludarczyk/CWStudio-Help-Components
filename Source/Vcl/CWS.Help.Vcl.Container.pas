@@ -28,11 +28,9 @@ uses
   Winapi.Windows, Winapi.Messages,
   Vcl.Controls, Vcl.Forms, Vcl.Graphics, Vcl.ExtCtrls, Vcl.ComCtrls, Vcl.StdCtrls, Vcl.Buttons,
   CWS.Help.Core.Document, CWS.Help.Core.Layout, CWS.Help.Core.Project, CWS.Help.Core.Search,
-  CWS.Help.Vcl.Viewer;
+  CWS.Help.Core.Viewer, CWS.Help.Vcl.Viewer;
 
 type
-  TCWSHelpTopicChangeEvent = procedure(Sender: TObject; const ATopic: string) of object;
-
   TCWSHelpContainer = class(TCustomPanel)
   private type
     THistoryEntry = record
@@ -88,7 +86,9 @@ type
     FDestroying: Boolean;
     FPendingReload: Boolean;
     FOnLinkClick: TCWSHelpLinkClickEvent;
+    FOnTopicLink: TCWSHelpContainerTopicLinkEvent;
     FOnAppLink: TCWSHelpAppLinkEvent;
+    FOnResolveImage: TCWSHelpResolveImageEvent;
     FOnTopicChange: TCWSHelpTopicChangeEvent;
     procedure BuildNavTabs;
     procedure SetProject(AValue: TCWSHelpProject);
@@ -141,10 +141,14 @@ type
       var AHandled: Boolean);
     procedure ViewerTopicLink(Sender: TObject; const ATopic, AAnchor: string);
     procedure ViewerAppLink(Sender: TObject; const AAction: string; AParams: TStrings);
+    procedure ViewerResolveImage(Sender: TObject; const ASource: string;
+      var AFileName: string; var AStream: TStream);
+    function DoTopicLink(const ATopic, AAnchor: string): Boolean;
     procedure ViewerDocumentChange(Sender: TObject);
     procedure ViewerKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure HookViewer;
     function GetProject: TCWSHelpProject;
+    function GetOwnsProject: Boolean;
   protected
     procedure SetParent(AParent: TWinControl); override;
     procedure Loaded; override;
@@ -174,6 +178,8 @@ type
     function CanGoForward: Boolean;
     /// <summary>Opens the topic that declares the help context.</summary>
     function GoContext(AContext: Integer): Boolean;
+    /// <summary>Opens the first topic (in reading order) that declares the keyword.</summary>
+    function GoKeyword(const AKeyword: string): Boolean;
     /// <summary>Moves the focus to the in-topic find box.</summary>
     procedure FocusSearch;
     /// <summary>Activates the "Search" tab, optionally runs a query.</summary>
@@ -186,6 +192,10 @@ type
     procedure ClearHistory;
     /// <summary>Project in use (external, owned or nil).</summary>
     property Project: TCWSHelpProject read GetProject write SetProject;
+    /// <summary>True when the project was created by the container (ContentPath
+    /// or ResourceName) and is freed by it.</summary>
+    property OwnsProject: Boolean read GetOwnsProject;
+    /// <summary>Id of the current topic ('' when none is shown).</summary>
     property CurrentTopic: string read FCurrentTopic;
     property Topic: TCWSHelpTopic read FCurrent;
   published
@@ -204,7 +214,14 @@ type
     property ShowToolbar: Boolean read FShowToolbar write SetShowToolbar default True;
     property OutlineWidth: Integer read GetOutlineWidth write SetOutlineWidth;
     property OnLinkClick: TCWSHelpLinkClickEvent read FOnLinkClick write FOnLinkClick;
+    /// <summary>Fires before the container follows a link to a topic ("topic:id" or
+    /// a relative link to a topic file); set AHandled to take over.</summary>
+    property OnTopicLink: TCWSHelpContainerTopicLinkEvent read FOnTopicLink write FOnTopicLink;
     property OnAppLink: TCWSHelpAppLinkEvent read FOnAppLink write FOnAppLink;
+    /// <summary>Supplies an image as file name or stream (the viewer frees the
+    /// stream, see TCWSHelpResolveImageEvent).</summary>
+    property OnResolveImage: TCWSHelpResolveImageEvent read FOnResolveImage write FOnResolveImage;
+    /// <summary>Fires after every topic that was opened.</summary>
     property OnTopicChange: TCWSHelpTopicChangeEvent read FOnTopicChange write FOnTopicChange;
     property Align;
     property Anchors;
@@ -426,6 +443,7 @@ begin
     FViewer.OnLinkClick := nil;
     FViewer.OnTopicLink := nil;
     FViewer.OnAppLink := nil;
+    FViewer.OnResolveImage := nil;
     FViewer.OnDocumentChange := nil;
     FViewer.OnKeyDown := nil;
   end;
@@ -444,6 +462,7 @@ begin
   FViewer.OnLinkClick := ViewerLinkClick;
   FViewer.OnTopicLink := ViewerTopicLink;
   FViewer.OnAppLink := ViewerAppLink;
+  FViewer.OnResolveImage := ViewerResolveImage;
   FViewer.OnDocumentChange := ViewerDocumentChange;
   FViewer.OnKeyDown := ViewerKeyDown;
 end;
@@ -623,6 +642,11 @@ begin
   Result := FActive;
 end;
 
+function TCWSHelpContainer.GetOwnsProject: Boolean;
+begin
+  Result := (FActive <> nil) and (FActive = FOwnedProject);
+end;
+
 procedure TCWSHelpContainer.SetProject(AValue: TCWSHelpProject);
 begin
   if FExternalProject <> AValue then
@@ -756,6 +780,9 @@ begin
   FHistoryIndex := -1;
   FCurrent := nil;
   FCurrentTopic := '';
+  // the results refer to topics that may be gone: search again
+  FSearchIndex.Invalidate;
+  QueryChange(nil);
   RebuildTree;
   GoHome;
 end;
@@ -987,6 +1014,17 @@ begin
   Result := (FActive <> nil) and GoTopic(FActive.FindByContext(AContext));
 end;
 
+function TCWSHelpContainer.GoKeyword(const AKeyword: string): Boolean;
+var
+  LTopics: TArray<TCWSHelpTopic>;
+begin
+  Result := False;
+  if FActive = nil then
+    Exit;
+  LTopics := FActive.FindByKeyword(AKeyword);
+  Result := (Length(LTopics) > 0) and GoTopic(LTopics[0]);
+end;
+
 function TCWSHelpContainer.CanGoBack: Boolean;
 begin
   Result := FHistoryIndex > 0;
@@ -1103,13 +1141,23 @@ begin
   LTopic := FActive.FindByFile(LFile);
   if LTopic <> nil then
   begin
-    GoTopic(LTopic, LAnchor);
+    if not DoTopicLink(LTopic.Id, LAnchor) then
+      GoTopic(LTopic, LAnchor);
     AHandled := True;
   end;
 end;
 
+function TCWSHelpContainer.DoTopicLink(const ATopic, AAnchor: string): Boolean;
+begin
+  Result := False;
+  if Assigned(FOnTopicLink) then
+    FOnTopicLink(Self, ATopic, AAnchor, Result);
+end;
+
 procedure TCWSHelpContainer.ViewerTopicLink(Sender: TObject; const ATopic, AAnchor: string);
 begin
+  if DoTopicLink(ATopic, AAnchor) then
+    Exit;
   if ATopic = '' then
     FViewer.ScrollToAnchor(AAnchor)
   else
@@ -1121,6 +1169,13 @@ procedure TCWSHelpContainer.ViewerAppLink(Sender: TObject; const AAction: string
 begin
   if Assigned(FOnAppLink) then
     FOnAppLink(Self, AAction, AParams);
+end;
+
+procedure TCWSHelpContainer.ViewerResolveImage(Sender: TObject; const ASource: string;
+  var AFileName: string; var AStream: TStream);
+begin
+  if Assigned(FOnResolveImage) then
+    FOnResolveImage(Self, ASource, AFileName, AStream);
 end;
 
 procedure TCWSHelpContainer.ViewerDocumentChange(Sender: TObject);

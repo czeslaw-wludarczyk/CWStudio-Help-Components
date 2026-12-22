@@ -7,6 +7,7 @@ uses
   CWS.Help.Core.InlineParser in '..\..\Source\Core\CWS.Help.Core.InlineParser.pas',
   CWS.Help.Core.Parser in '..\..\Source\Core\CWS.Help.Core.Parser.pas',
   CWS.Help.Core.Style in '..\..\Source\Core\CWS.Help.Core.Style.pas',
+  CWS.Help.Core.Viewer in '..\..\Source\Core\CWS.Help.Core.Viewer.pas',
   CWS.Help.Core.Canvas in '..\..\Source\Core\CWS.Help.Core.Canvas.pas',
   CWS.Help.Core.Layout.Types in '..\..\Source\Core\CWS.Help.Core.Layout.Types.pas',
   CWS.Help.Core.InlineLayout in '..\..\Source\Core\CWS.Help.Core.InlineLayout.pas',

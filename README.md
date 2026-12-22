@@ -56,6 +56,7 @@ The Core units use only the RTL (`System.*`). They never use `Vcl.*` or `FMX.*`.
 | `CWS.Help.Core.InlineParser` | Inline Markdown: emphasis (CommonMark delimiter algorithm), code spans, links/images, references, autolinks, entities, breaks |
 | `CWS.Help.Core.Parser` | Block Markdown (CommonMark open-block algorithm), tables, callouts, heading ids, `TCWSHelpMarkdownParser` |
 | `CWS.Help.Core.Style` | `TCWSHelpElementStyle`, `TCWSHelpStyleSheet` (Light/Dark presets, JSON, `OnChange`) |
+| `CWS.Help.Core.Viewer` | Shared API of the VCL and FMX controls: event types (`TCWSHelpLinkClickEvent`, `TCWSHelpResolveImageEvent`, ...), zoom limits and steps, `app:` link parameters |
 | `CWS.Help.Core.Canvas` | `ICWSHelpCanvas`, `ICWSHelpImage`, `ICWSHelpImageProvider`, `TCWSHelpImageResolverProvider` |
 | `CWS.Help.Core.Layout.Types` | Display-list records and `TCWSHelpLayoutData`, caching `TCWSHelpTextMeasurer` |
 | `CWS.Help.Core.InlineLayout` | Line breaking, baseline alignment, preformatted (code) layout with styled spans |
@@ -320,6 +321,10 @@ deriving from `TCWSHelpCodeTokenizer` (override `Scan`, call `AddToken`) and cal
 
 The VCL and FMX layers use the same class names (`TCWSHelpViewer`, `TCWSHelpContainer`,
 `TCWSHelpManager`, `TCWSHelpForm`) in different units, so do not use both layers in one unit.
+The public API is the same too: apart from the `uses` clause and the few members listed in
+[Differences between VCL and FMX](#differences-between-vcl-and-fmx), the same code works with both.
+Event handlers need the types from `CWS.Help.Core.Viewer` and `CWS.Help.Core.Document` (the
+design-time packages add these units to the form unit).
 Add the unit folders `Source\Core` and `Source\Vcl` (or `Source\Fmx`) to the search path, or
 install the packages (see [Building](#building)).
 
@@ -338,12 +343,13 @@ Units: `CWS.Help.Vcl.Viewer`, `CWS.Help.Vcl.Container`, `CWS.Help.Vcl.HelpForm`
 4. press F1. The shared `TCWSHelpForm` opens at the matching topic.
 
 ```pascal
-uses CWS.Help.Vcl.HelpForm;
+uses CWS.Help.Core.Style, CWS.Help.Vcl.HelpForm;
 
 procedure TMainForm.FormCreate(Sender: TObject);
 begin
   HelpManager.ContentPath := ExtractFilePath(ParamStr(0)) + 'Help';   // or ResourceName := 'HELPPACK'
-  HelpManager.StyleSheet := hfsFollowVclStyle;                         // hfsLight | hfsDark | hfsFollowVclStyle
+  HelpManager.StylePreset := hspLight;                                 // hspLight | hspDark
+  // HelpManager.FollowVclStyle := True;                               // VCL only: colours of the active VCL style
   HelpManager.Active := True;
   EditName.HelpContext := 200;
 end;
@@ -399,6 +405,7 @@ EditName.HelpContext := 200;             // F1 walks up the parents to the first
 HelpManager.ShowHelp;
 HelpManager.ShowTopic('install#steps');
 HelpManager.ShowContext(200);
+HelpManager.ShowSearch('database');
 HelpManager.ShowHelpFor(Button1);        // what F1 does for a control
 ```
 
@@ -412,7 +419,7 @@ Help.Parent := Self;
 Help.Align := TAlignLayout.Client;
 Help.ContentPath := 'C:\Help\MyApp.zip';       // or ResourceName := 'HELPPACK'
 Help.ChromeTheme := cctAuto;                    // cctAuto | cctLight | cctDark
-Help.NavigateTo('install', 'requirements');
+Help.GoTopic('install', 'requirements');
 Help.Viewer.StyleSheet.LoadPreset(hspDark);     // chrome follows the style sheet (cctAuto)
 ```
 
@@ -422,7 +429,7 @@ Help.Viewer.StyleSheet.LoadPreset(hspDark);     // chrome follows the style shee
 uses CWS.Help.Fmx.Viewer;
 
 Viewer.BaseDirectory := 'C:\Help';
-Viewer.LoadFromFile('C:\Help\index.md');         // or Viewer.Markdown := '# Title'
+Viewer.LoadFromFile('C:\Help\index.md');         // or Viewer.Markdown := '# Title', or Viewer.Lines.Text := ...
 Viewer.FindText('license');
 ```
 
@@ -461,9 +468,9 @@ smooth wheel scrolling, keyboard navigation, selection, copy, zoom and search.
 | `FollowVclStyle` | derives body colours and the light/dark preset from the active VCL style |
 | `Zoom` | 25..500 %, default 100; `ZoomIn`, `ZoomOut`, `ZoomReset` |
 | `WrapCodeBlocks`, `HighlightCode`, `SmoothScrolling`, `BorderStyle` | |
-| Events | `OnLinkClick(Target, var Handled)`, `OnTopicLink(Topic, Anchor)`, `OnAppLink(Action, Params)`, `OnResolveImage(Source, var FileName, var Stream)`, `OnDocumentChange` |
+| Events | `OnLinkClick(Target, var Handled)`, `OnTopicLink(Topic, Anchor)`, `OnAppLink(Action, Params)`, `OnResolveImage(Source, var FileName, var Stream)` (the viewer frees the stream), `OnDocumentChange` |
 | Loading | `LoadFromFile`, `LoadFromStream`, `Clear`, `LoadDocument(Doc, Project, Topic)` (not owned), `ShowTopic(Project, Topic, Anchor)`, `DetachProject(Project)` |
-| Navigation | `ScrollToAnchor`, `ScrollToTop`, `ScrollTo(X, Y)` (logical pixels) |
+| Navigation | `ScrollToAnchor`, `ScrollToTop`, `ScrollTo(X, Y)`, `ScrollBy(DX, DY)`, `ScrollX`, `ScrollY`: logical pixels, independent of the zoom |
 | Search | `FindText(Text, Options)` returns the match count, `FindTextFromAnchor`, `FindNext`, `FindPrevious`, `ClearFind`, `MatchCount`, `CurrentMatch` |
 | Other | `SelectAll`, `ClearSelection`, `CopyToClipboard`, `SelectedText`, `InvalidateLayout`, `Document`, `Project`, `Topic`, `ContentWidth`, `ContentHeight` |
 
@@ -478,11 +485,13 @@ anchor and scroll position.
 | `ContentPath` (alias `ContentFolder`), `ResourceName`, `Project` | content; the first one set wins: `Project` (external), `ResourceName`, `ContentPath` |
 | `HomeTopic`, `ShowOutline`, `ShowToolbar`, `OutlineWidth` | |
 | `Viewer` | the inner `TCWSHelpViewer` (published sub-component) |
-| `GoTopic(Ref or Topic, Anchor)`, `GoHome`, `GoBack`, `GoForward`, `GoPreviousTopic`, `GoNextTopic`, `GoContext(Ctx)` | return False when the target does not exist |
+| `OwnsProject` | True when the container created the project and frees it |
+| `GoTopic(Ref or Topic, Anchor)`, `GoHome`, `GoBack`, `GoForward`, `GoPreviousTopic`, `GoNextTopic`, `GoContext(Ctx)`, `GoKeyword(Kw)` | return False when the target does not exist |
+| `CurrentTopic` (id), `Topic` | the topic that is shown |
 | `CanGoBack`, `CanGoForward`, `ClearHistory` | |
 | `FocusSearch`, `ShowSearchTab(Text)`, `ShowContentsTab`, `OpenSearchResult(Index)`, `SearchResultCount` | |
-| `Reload`, `RefreshProject` | after changing an external project |
-| Events | `OnLinkClick`, `OnAppLink`, `OnTopicChange(Sender, Topic)` |
+| `Reload`, `RefreshProject` | load the content again; update the view after changing an external project |
+| Events | `OnLinkClick`, `OnTopicLink(Topic, Anchor, var Handled)` (before the container navigates), `OnAppLink`, `OnResolveImage`, `OnTopicChange(Sender, Topic)` |
 
 ### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Vcl.HelpForm`)
 
@@ -495,10 +504,13 @@ hosting a `TCWSHelpContainer` (`TCWSHelpForm.Instance.Container`).
 | Member | Notes |
 |---|---|
 | `ContentPath`, `ResourceName`, `Project` | `ResourceName` takes precedence over `ContentPath`; `Project` is external |
-| `FormCaption` | caption of the help window |
-| `StyleSheet: TCWSHelpFormStyle` | `hfsLight`, `hfsDark`, `hfsFollowVclStyle` (a preset enum, **not** a style sheet object) |
-| `Active` | loads the project and registers the viewer |
-| `ShowHelp`, `ShowTopic(Ref)`, `ShowContext(Ctx)`, `ShowSearch(Text)`, `HideHelp` | |
+| `FormCaption` | caption of the help window (default: title of the project) |
+| `HomeTopic` | topic shown by `ShowHelp` (default: home topic of the project) |
+| `StylePreset: TCWSHelpStylePreset` | `hspLight`, `hspDark` |
+| `FollowVclStyle` | VCL only: use the colours of the active VCL style; overrides `StylePreset` |
+| `Active` | loads the project and registers the viewer; `Project` is nil while inactive |
+| `ShowHelp`, `ShowTopic(Ref)`, `ShowContext(Ctx)`, `ShowSearch(Text)`, `ShowHelpFor(Control)` | return False when nothing was shown (inactive, no content, unknown topic); `ShowHelpFor` walks up the parent chain to the first `HelpContext` / `HelpKeyword`, else calls `ShowHelp` |
+| `HideHelp` | |
 
 ## FMX components
 
@@ -509,44 +521,33 @@ in `CWS.Help.Fmx.Platform` (`CWSHelpOpenUrl`: Windows, macOS, Linux via `xdg-ope
 ### TCWSHelpViewer (`CWS.Help.Fmx.Viewer`, `TControl`)
 
 A control with two `TScrollBar` children. Zoom uses a canvas matrix. There is a single
-renderer (no `RenderMode`).
+renderer (no `RenderMode`). All members of the VCL viewer except `RenderMode`, `IsUsingGdi`,
+`FollowVclStyle` and `BorderStyle` exist with the same names, parameters and units. FMX only:
 
 | Member | Notes |
 |---|---|
-| `Markdown: string` | Markdown source (published; there is no `Lines` property) |
-| `StyleSheet: TCWSHelpStyleSheet`, `BaseDirectory`, `WrapCodeBlocks`, `HighlightCode` | as in VCL |
-| `Zoom` | 25..400 %, default 100 (no `ZoomIn` / `ZoomOut` methods) |
-| Events | `OnLinkClick`, `OnTopicLink`, `OnAppLink`, `OnResolveImage(Source, Bitmap, var Handled)`, `OnDocumentChanged`, `OnStyleSheetChanged` |
-| Loading | `LoadFromFile`, `LoadFromStream`, `LoadDocument(Doc, Project, Topic)` (not owned), `UnloadDocument` (no `Clear`, no `ShowTopic`) |
-| Navigation | `ScrollToAnchor`, `ScrollToTop`, `ScrollTo(X, Y)` and `ScrollBy(DX, DY)` (screen pixels) |
-| Search | `FindText`, `FindNext`, `FindPrevious`, `ClearSearch` (no `FindTextFromAnchor`), `MatchCount`, `CurrentMatch` |
-| Other | `SelectAll`, `ClearSelection`, `CopyToClipboard`, `SelectedText`, `GetHeadings` (`TCWSHelpHeadingInfo` array), `InvalidateLayout`, `Document`, `Project`, `Topic`, `ContentWidthPx`, `ContentHeightPx` |
+| `GetHeadings` | headings of the document (`TCWSHelpHeadingInfo` array) |
+| `OnStyleSheetChanged` | after a change of the style sheet |
 
 ### TCWSHelpContainer (`CWS.Help.Fmx.Container`, `TControl`)
 
 Same layout as in VCL (toolbar, breadcrumbs, contents tree, search tab, splitter, viewer), but the
-chrome is painted with its own palette (`ChromePalette`) and follows the viewer style sheet.
+chrome is painted with its own palette and follows the viewer style sheet. All members of the VCL
+container exist with the same names and behaviour. FMX only:
 
 | Member | Notes |
 |---|---|
-| `ContentPath` (alias `ContentFolder`), `ResourceName`, `Project` | as in VCL; `OwnsProject` tells who frees it |
-| `HomeTopic`, `ShowOutline` | (no `ShowToolbar` / `OutlineWidth`) |
-| `ChromeTheme` (`cctAuto`, `cctLight`, `cctDark`) | FMX only; `cctAuto` = dark when the style sheet background is dark |
-| `Viewer` | the inner `TCWSHelpViewer` |
-| `NavigateTo(Ref, Anchor)`, `NavigateToTopic(Topic, Anchor, Highlight)`, `NavigateToContext(Ctx)`, `NavigateToKeyword(Kw)` | the FMX counterpart of VCL `GoTopic` / `GoContext` |
-| `GoHome`, `GoBack`, `GoForward`, `GoPreviousTopic`, `GoNextTopic` (procedures), `CanGoBack`, `CanGoForward` | |
-| `ShowContents`, `ShowSearch(Text)`, `RefreshProject` | VCL: `ShowContentsTab`, `ShowSearchTab`, `RefreshProject` |
-| Events | `OnLinkClick`, `OnTopicLink(Topic, Anchor, var Handled)` (before the container navigates), `OnAppLink`, `OnResolveImage`, `OnTopicLoaded` |
+| `ChromeTheme` (`cctAuto`, `cctLight`, `cctDark`) | `cctAuto` = dark when the style sheet background is dark |
+| `ChromePalette` | the colours in use |
 
 ### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Fmx.HelpForm`)
 
+All members of the VCL manager except `FollowVclStyle` exist with the same names and behaviour;
+`Active` also hooks F1. FMX only:
+
 | Member | Notes |
 |---|---|
-| `ContentPath`, `ResourceName`, `Project`, `FormCaption`, `HomeTopic` | `Project` is external and overrides the other two |
-| `StylePreset: TCWSHelpStylePreset` | `hspLight`, `hspDark`; the window chrome follows it |
-| `Active` | registers the help-system viewer and hooks F1 (runtime only) |
 | `HandleF1` | open the help window on F1 (default True) |
-| `ShowHelp`, `ShowTopic(Ref)`, `ShowContext(Ctx)`, `ShowSearch(Text)`, `ShowHelpFor(Control)` | `ShowHelpFor` walks up the parent chain to the first `HelpContext` / `HelpKeyword`, else shows the home topic |
 | `HookForm(Form)`, `UnhookForm(Form)` | manual control of the F1 hook |
 
 F1 mechanism: forms of `Screen` are hooked when the manager becomes active and when they are
@@ -559,19 +560,17 @@ later is re-chained on activation, and removing the hook restores the previous o
 
 | Topic | VCL | FMX |
 |---|---|---|
-| Open a topic in the container | `GoTopic`, `GoContext` | `NavigateTo`, `NavigateToTopic`, `NavigateToContext`, `NavigateToKeyword` |
-| Show Search / Contents tab | `ShowSearchTab`, `ShowContentsTab` | `ShowSearch`, `ShowContents` |
-| Markdown source in the viewer | `Lines` (published), `Markdown` (public) | `Markdown` (published) |
-| Look of the help window (manager) | `StyleSheet: TCWSHelpFormStyle` (`hfsLight/hfsDark/hfsFollowVclStyle`) | `StylePreset: TCWSHelpStylePreset` (`hspLight/hspDark`) |
-| Viewer style following the VCL style | `FollowVclStyle` | n/a |
-| Back end | `RenderMode`: Direct2D (DirectWrite) or GDI | one FMX canvas, no `RenderMode` |
-| Container chrome | native VCL controls (`TTreeView`, `TPageControl`, ...); `ShowToolbar`, `OutlineWidth` | own painted chrome, `ChromeTheme`, `ChromePalette` |
-| Zoom | 25..500, `ZoomIn/Out/Reset` | 25..400, property only |
-| Viewer event for a new document | `OnDocumentChange` | `OnDocumentChanged`, plus `OnStyleSheetChanged` |
-| Container event for a new topic | `OnTopicChange(Sender, Topic)` | `OnTopicLoaded(Sender)` |
-| Image event | `OnResolveImage(Source, var FileName, var Stream)` | `OnResolveImage(Source, Bitmap, var Handled)` |
-| Scroll units | `ScrollTo`: logical pixels | `ScrollTo` / `ScrollBy`: screen (zoomed) pixels |
-| F1 | `System.HelpIntfs`: `WM_HELP` -> `Application.HelpContext` (handled by the VCL) | manager hooks the forms' `OnKeyDown` (chained) |
+| Style following the application style (viewer, manager) | `FollowVclStyle` | n/a |
+| Back end | `RenderMode`: Direct2D (DirectWrite) or GDI; `IsUsingGdi` | one FMX canvas |
+| Viewer border | `BorderStyle` | n/a |
+| Viewer extras | | `GetHeadings`, `OnStyleSheetChanged` |
+| Container chrome | native VCL controls (`TTreeView`, `TPageControl`, ...) | own painted chrome, `ChromeTheme`, `ChromePalette` |
+| Contents tree | topics and the H2 / H3 headings of the current topic | topics |
+| Container loads its content | when it has a parent | when `ContentPath`, `ResourceName` or `Project` is set |
+| F1 | `System.HelpIntfs`: `WM_HELP` -> `Application.HelpContext` (handled by the VCL) | manager hooks the forms' `OnKeyDown` (chained); `HandleF1`, `HookForm`, `UnhookForm` |
+| `ShowHelpFor` parameter | `TControl` | `TFmxObject` |
+| Freeing the manager | the help window is hidden and freed when the program ends | the help window it used is freed too |
+| Inherited members | `TCustomControl` / `TCustomPanel` (`Constraints`, `OnContextPopup`, ...) | `TControl` (`Margins`, `Opacity`, `Position`, ...); key and mouse events have the FMX signatures |
 | Platforms | Windows | Windows, macOS (compiled); Linux (see limitations) |
 
 ## Packaging help
@@ -665,33 +664,22 @@ on the sample controls (they have `HelpContext` set) opens the help window. The 
 switch dark mode, code wrapping, highlighting, outline, the zip source and (VCL) the render
 mode and zoom. Debug builds report memory leaks on exit.
 
-**VclDemo switches** (`-name` or `-name=value`):
+**Switches** (`-name` or `-name=value`, the same for both demos):
 
 | Switch | Effect |
 |---|---|
 | `-dark` | dark style sheet |
 | `-zip` | load `Samples\HelpPack.zip` instead of the folder |
-| `-gdi` | force the GDI render mode |
-| `-topic=id` | open a topic |
+| `-topic=id` | open a topic (`id#anchor` works too) |
 | `-find=text` | find text in the current topic |
 | `-scroll=N` | scroll to `N` logical pixels |
 | `-zoom=N` | zoom in percent |
 | `-search=text`, `-open=N` | run a search on the Search tab, open result `N` |
 | `-helpsearch=text` | open the help window on the Search tab |
-| `-appctx=N` | call `Application.HelpContext(N)` |
-| `-f1=N` | focus the control with `HelpContext = N` and press F1 |
-| `-quit=ms` | close the demo after a delay (for automated runs) |
-
-**FmxDemo switches** are written **without** a leading dash (`name` or `name=value`):
-
-| Switch | Effect |
-|---|---|
-| `dark` | dark style sheet and help window |
-| `zip` | load `HelpPack.zip` |
-| `topic=id` | open a topic |
-| `search=text` | open the Search tab with a query |
-| `f1=ControlName` | focus the component with that name and press F1 (Windows) |
-| `autoclose=ms` | close the demo after a delay |
+| `-f1=N`, `-f1=Name` | focus the control with `HelpContext = N` or with that name and press F1 |
+| `-autoclose=ms` | close the demo after a delay (for automated runs) |
+| `-gdi` | VclDemo only: force the GDI render mode |
+| `-appctx=N` | VclDemo only: call `Application.HelpContext(N)` |
 
 ## Known limitations / TODO
 
@@ -702,8 +690,6 @@ mode and zoom. Debug builds report memory leaks on exit.
   (`build_fmx.bat` compiles only `CWS.Help.Fmx.Platform` for Linux64 then); macOS ARM64 is compiled.
 * **FMX**: the text baseline ascent is approximated on non-Windows platforms.
 * An **external** `Project` must be set to `nil` on the containers and managers before it is freed.
-* The `ResourceName` content source has not been tested at run time (the `TCWSHelpResourceSource`
-  itself is covered by the Core tests).
 * The design-time packages (`dclCWSHelpVcl`, `dclCWSHelpFmx`) compile but have not been tested
   installed in the IDE.
 

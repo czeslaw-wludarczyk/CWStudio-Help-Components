@@ -3,7 +3,9 @@ unit CWS.Help.Fmx.Viewer;
 { FMX help viewer control. A TControl that paints a CWSHelp layout and hosts
   two TScrollBar children. Zoom is implemented with a canvas matrix: the
   layout works in unzoomed logical pixels (width = view width / zoom).
-  Scroll positions are kept in zoomed (screen) pixels. }
+  Scroll positions, distances and content sizes are logical (unzoomed) pixels
+  too, as in the VCL viewer; only the view size (FViewW, FViewH), the mouse
+  and the scroll bars use zoomed (screen) pixels. }
 
 interface
 
@@ -12,15 +14,9 @@ uses
   FMX.Types, FMX.Controls, FMX.StdCtrls, FMX.Graphics,
   CWS.Help.Core.Types, CWS.Help.Core.Document, CWS.Help.Core.Style,
   CWS.Help.Core.Canvas, CWS.Help.Core.Layout.Types, CWS.Help.Core.Layout,
-  CWS.Help.Core.Project, CWS.Help.Fmx.Canvas;
+  CWS.Help.Core.Project, CWS.Help.Core.Viewer, CWS.Help.Fmx.Canvas;
 
 type
-  TCWSHelpLinkClickEvent = procedure(Sender: TObject; const Target: TCWSHelpLinkTarget;
-    var Handled: Boolean) of object;
-  TCWSHelpTopicLinkEvent = procedure(Sender: TObject; const Topic, Anchor: string) of object;
-  TCWSHelpAppLinkEvent = procedure(Sender: TObject; const Action: string;
-    Params: TStrings) of object;
-
   /// <summary>Heading of the current document (for outlines).</summary>
   TCWSHelpHeadingInfo = record
     Level: Integer;
@@ -30,7 +26,7 @@ type
 
   TCWSHelpViewer = class(TControl)
   private
-    FMarkdown: string;
+    FLines: TStringList;
     FDocument: TCWSHelpDocument;
     FOwnsDocument: Boolean;
     FProject: TCWSHelpProject;
@@ -45,7 +41,11 @@ type
     FHBar: TScrollBar;
     FTimer: TTimer;
     FZoom: Integer;
+    FBaseDirectory: string;
+    FLoadedDirectory: string;
     FWrapCodeBlocks: Boolean;
+    FSmoothScrolling: Boolean;
+    FDocumentDirty: Boolean;
     FNeedBuild: Boolean;
     FInLayout: Boolean;
     FSyncingBars: Boolean;
@@ -67,45 +67,55 @@ type
     FOnLinkClick: TCWSHelpLinkClickEvent;
     FOnTopicLink: TCWSHelpTopicLinkEvent;
     FOnAppLink: TCWSHelpAppLinkEvent;
-    FOnResolveImage: TCWSHelpFmxResolveImageEvent;
-    FOnDocumentChanged: TNotifyEvent;
+    FOnResolveImage: TCWSHelpResolveImageEvent;
+    FOnDocumentChange: TNotifyEvent;
     FOnStyleSheetChanged: TNotifyEvent;
     FPendingAnchor: string;
     FPendingFind: string;
+    FPendingFindAnchor: string;
     FPendingFindOptions: TCWSHelpFindOptions;
     procedure ApplyPending;
     procedure SetHighlightCode(const AValue: Boolean);
     function GetHighlightCode: Boolean;
     procedure ResetViewState;
+    function GetLines: TStrings;
+    procedure SetLines(const AValue: TStrings);
+    procedure LinesChanged(Sender: TObject);
+    function GetMarkdown: string;
     procedure SetMarkdown(const AValue: string);
+    function GetDocument: TCWSHelpDocument;
     procedure SetStyleSheet(const AValue: TCWSHelpStyleSheet);
     procedure SetZoom(const AValue: Integer);
     procedure SetWrapCodeBlocks(const AValue: Boolean);
-    function GetBaseDirectory: string;
     procedure SetBaseDirectory(const AValue: string);
+    procedure UpdateProviderBase;
     function GetSelectedText: string;
     function GetMatchCount: Integer;
     function GetZoomFactor: Single;
-    function GetContentHeightPx: Single;
-    function GetContentWidthPx: Single;
+    function GetContentHeight: Single;
+    function GetContentWidth: Single;
+    function GetViewWidth: Single;
+    function GetViewHeight: Single;
     procedure StyleSheetChanged(Sender: TObject);
-    procedure ProviderResolve(Sender: TObject; const ASource: string; ABitmap: TBitmap;
-      var AHandled: Boolean);
+    procedure DoResolveImage(Sender: TObject; const ASource: string; var AFileName: string;
+      var AStream: TStream);
     procedure BarChange(Sender: TObject);
     procedure TimerTick(Sender: TObject);
-    procedure RebuildDocument;
+    procedure ParseDocument;
     procedure UpdateLayout;
+    procedure EnsureLayout;
     procedure UpdateBars;
     procedure SetScroll(AX, AY: Single; AImmediate: Boolean);
     function ClampX(AValue: Single): Single;
     function ClampY(AValue: Single): Single;
+    function SnapToPixel(AValue: Single): Single;
     function ViewToDoc(const APoint: TPointF): TPointF;
-    procedure EnsureRangeVisible(const ARange: TCWSHelpTextRange);
+    procedure EnsureRectVisible(const ARect: TRectF);
     procedure ActivateLink(const ATarget: TCWSHelpLinkTarget);
     procedure UpdateHover(const APoint: TPointF);
     procedure StartTimer;
     procedure ClearMatches;
-    procedure SelectMatch(AIndex: Integer);
+    procedure GoToMatch(AIndex: Integer);
   protected
     procedure Paint; override;
     procedure Resize; override;
@@ -116,49 +126,72 @@ type
     procedure DoMouseLeave; override;
     procedure MouseWheel(Shift: TShiftState; WheelDelta: Integer; var Handled: Boolean); override;
     procedure KeyDown(var Key: Word; var KeyChar: WideChar; Shift: TShiftState); override;
+    procedure DoDocumentChange; virtual;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure LoadFromFile(const AFileName: string);
+    /// <summary>Loads UTF-8 (with or without BOM) Markdown from a stream.</summary>
     procedure LoadFromStream(AStream: TStream);
-    /// <summary>Shows a document that is NOT owned by the viewer (e.g. one
-    /// cached by AProject; it must outlive the display - call UnloadDocument
-    /// or load something else before freeing it). Images are resolved through
-    /// AProject.OpenResource(ATopic, Source) after OnResolveImage.</summary>
+    /// <summary>Shows an empty document (Lines, Project and Topic are cleared).</summary>
+    procedure Clear;
+    /// <summary>Shows an already parsed document WITHOUT taking ownership
+    /// (e.g. one cached by AProject; it must stay valid while shown - call
+    /// Clear or load something else before freeing / clearing the project).
+    /// AProject / ATopic (both optional) provide the context used to resolve
+    /// images through the project's content source.</summary>
     procedure LoadDocument(ADocument: TCWSHelpDocument; AProject: TCWSHelpProject = nil;
       ATopic: TCWSHelpTopic = nil);
-    /// <summary>Drops the current document (owned or not) and shows nothing.</summary>
-    procedure UnloadDocument;
-    /// <summary>Scrolls to the heading with the given id; False when unknown.</summary>
+    /// <summary>Shows a topic of AProject (cached document, images resolved
+    /// through the project's content source) and scrolls to AAnchor.
+    /// Returns False for grouping nodes / missing files (viewer is cleared).</summary>
+    function ShowTopic(AProject: TCWSHelpProject; ATopic: TCWSHelpTopic;
+      const AAnchor: string = ''): Boolean;
+    /// <summary>Clears the viewer when it shows a document of AProject.</summary>
+    procedure DetachProject(AProject: TCWSHelpProject);
+    /// <summary>Scrolls so that the heading with the given id is at the top;
+    /// False when unknown.</summary>
     function ScrollToAnchor(const AAnchor: string): Boolean;
     procedure ScrollToTop;
-    procedure ScrollBy(ADX, ADY: Single);
-    /// <summary>Sets the scroll position (screen pixels) immediately.</summary>
+    /// <summary>Scrolls to a position in logical pixels (clamped).</summary>
     procedure ScrollTo(AX, AY: Single);
-    /// <summary>Searches the document, highlights all matches, selects the first
-    /// one at or after the current view and returns the match count.</summary>
+    /// <summary>Scrolls by a distance in logical pixels (clamped). The movement
+    /// is animated when SmoothScrolling is True.</summary>
+    procedure ScrollBy(ADX, ADY: Single);
+    /// <summary>Searches the document, highlights all matches, selects and
+    /// shows the first one. Returns the number of matches.</summary>
     function FindText(const AText: string; AOptions: TCWSHelpFindOptions = []): Integer;
+    /// <summary>Like FindText, but selects the first match located at or below
+    /// the heading AAnchor (the first match when the anchor is unknown).</summary>
+    function FindTextFromAnchor(const AText, AAnchor: string;
+      AOptions: TCWSHelpFindOptions = []): Integer;
     function FindNext: Boolean;
     function FindPrevious: Boolean;
-    procedure ClearSearch;
+    procedure ClearFind;
     procedure SelectAll;
     procedure ClearSelection;
     procedure CopyToClipboard;
+    procedure ZoomIn;
+    procedure ZoomOut;
+    procedure ZoomReset;
     /// <summary>Headings of the current document in order.</summary>
     function GetHeadings: TArray<TCWSHelpHeadingInfo>;
     /// <summary>Forces a full re-layout (e.g. after changing fonts externally).</summary>
     procedure InvalidateLayout;
+    /// <summary>The Markdown source (Lines) as one string.</summary>
+    property Markdown: string read GetMarkdown write SetMarkdown;
     property SelectedText: string read GetSelectedText;
     property MatchCount: Integer read GetMatchCount;
     property CurrentMatch: Integer read FCurrentMatch;
-    property Document: TCWSHelpDocument read FDocument;
-    /// <summary>Project / topic of LoadDocument (nil in Markdown mode).</summary>
+    /// <summary>The parsed document (owned by the viewer; changes on reload).</summary>
+    property Document: TCWSHelpDocument read GetDocument;
+    /// <summary>Project / topic of the last ShowTopic / LoadDocument (or nil).</summary>
     property Project: TCWSHelpProject read FProject;
     property Topic: TCWSHelpTopic read FTopic;
     property ScrollX: Single read FScrollX;
     property ScrollY: Single read FScrollY;
-    property ContentHeightPx: Single read GetContentHeightPx;
-    property ContentWidthPx: Single read GetContentWidthPx;
+    property ContentWidth: Single read GetContentWidth;
+    property ContentHeight: Single read GetContentHeight;
   published
     property Align;
     property Anchors;
@@ -201,19 +234,23 @@ type
     property OnKeyUp;
     property OnEnter;
     property OnExit;
-    property Markdown: string read FMarkdown write SetMarkdown;
+    property Lines: TStrings read GetLines write SetLines;
     property StyleSheet: TCWSHelpStyleSheet read FStyleSheet write SetStyleSheet;
-    property BaseDirectory: string read GetBaseDirectory write SetBaseDirectory;
+    property BaseDirectory: string read FBaseDirectory write SetBaseDirectory;
     property WrapCodeBlocks: Boolean read FWrapCodeBlocks write SetWrapCodeBlocks default False;
     /// <summary>Syntax colouring of fenced code blocks with a known language.</summary>
     property HighlightCode: Boolean read GetHighlightCode write SetHighlightCode default True;
-    /// <summary>Zoom in percent (25..400).</summary>
-    property Zoom: Integer read FZoom write SetZoom default 100;
+    /// <summary>Zoom in percent (CWSHelpMinZoom..CWSHelpMaxZoom, 25..500).</summary>
+    property Zoom: Integer read FZoom write SetZoom default CWSHelpDefaultZoom;
+    property SmoothScrolling: Boolean read FSmoothScrolling write FSmoothScrolling default True;
     property OnLinkClick: TCWSHelpLinkClickEvent read FOnLinkClick write FOnLinkClick;
     property OnTopicLink: TCWSHelpTopicLinkEvent read FOnTopicLink write FOnTopicLink;
     property OnAppLink: TCWSHelpAppLinkEvent read FOnAppLink write FOnAppLink;
-    property OnResolveImage: TCWSHelpFmxResolveImageEvent read FOnResolveImage write FOnResolveImage;
-    property OnDocumentChanged: TNotifyEvent read FOnDocumentChanged write FOnDocumentChanged;
+    /// <summary>Supplies an image as file name or stream (the viewer frees the
+    /// stream, see TCWSHelpResolveImageEvent).</summary>
+    property OnResolveImage: TCWSHelpResolveImageEvent read FOnResolveImage write FOnResolveImage;
+    /// <summary>Fired after a new document was parsed.</summary>
+    property OnDocumentChange: TNotifyEvent read FOnDocumentChange write FOnDocumentChange;
     /// <summary>Fires after the style sheet changed (the container re-themes its chrome).</summary>
     property OnStyleSheetChanged: TNotifyEvent read FOnStyleSheetChanged write FOnStyleSheetChanged;
   end;
@@ -221,34 +258,35 @@ type
 implementation
 
 uses
-  System.Math, System.Math.Vectors, System.IOUtils, System.NetEncoding, System.Generics.Collections,
+  System.Math, System.Math.Vectors, System.IOUtils, System.Generics.Collections,
   FMX.Platform,
   CWS.Help.Core.Parser, CWS.Help.Fmx.Platform;
 
 const
   BarSize = 14;
-  LineStep = 40;
-  WheelStep = 48;
+  LineScrollStep = 16; // logical pixels
+  WheelLines = 3;
   DragThreshold = 4;
-  MinZoom = 25;
-  MaxZoom = 400;
-  ZoomStep = 10;
 
 { TCWSHelpViewer }
 
 constructor TCWSHelpViewer.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
-  FZoom := 100;
+  FZoom := CWSHelpDefaultZoom;
+  FSmoothScrolling := True;
   FPressedLink := -1;
   FCurrentMatch := -1;
+  FDocumentDirty := True;
   FNeedBuild := True;
+  FLines := TStringList.Create;
+  FLines.OnChange := LinesChanged;
   FStyleSheet := TCWSHelpStyleSheet.Create;
   FStyleSheet.OnChange := StyleSheetChanged;
   FCanvasAdapter := TCWSHelpFmxCanvas.Create;
   FCanvasIntf := FCanvasAdapter;
   FProvider := TCWSHelpFmxImageProvider.Create(Self);
-  FProvider.OnResolve := ProviderResolve;
+  FProvider.OnResolve := DoResolveImage;
   FProviderIntf := FProvider;
   FLayout := TCWSHelpLayout.Create;
   FLayout.ImageProvider := FProviderIntf;
@@ -268,7 +306,6 @@ begin
   FVBar.Locked := True;
   FVBar.Orientation := TOrientation.Vertical;
   FVBar.Visible := False;
-  FVBar.SmallChange := LineStep;
   FVBar.OnChange := BarChange;
   FVBar.Parent := Self;
   FHBar := TScrollBar.Create(Self);
@@ -276,7 +313,6 @@ begin
   FHBar.Locked := True;
   FHBar.Orientation := TOrientation.Horizontal;
   FHBar.Visible := False;
-  FHBar.SmallChange := LineStep;
   FHBar.OnChange := BarChange;
   FHBar.Parent := Self;
 
@@ -296,35 +332,36 @@ begin
   FProviderIntf := nil;
   FCanvasIntf := nil;
   FStyleSheet.Free;
+  FLines.Free;
   inherited;
 end;
 
 procedure TCWSHelpViewer.Loaded;
 begin
   inherited;
-  FNeedBuild := True;
-  if FOwnsDocument then
-    RebuildDocument
-  else
-    InvalidateLayout;
+  InvalidateLayout;
 end;
 
 { ---- properties ---- }
 
-function TCWSHelpViewer.GetBaseDirectory: string;
-begin
-  Result := FProvider.BaseDirectory;
-end;
-
 procedure TCWSHelpViewer.SetBaseDirectory(const AValue: string);
 begin
-  if AValue <> FProvider.BaseDirectory then
+  if AValue <> FBaseDirectory then
   begin
-    FProvider.BaseDirectory := AValue;
+    FBaseDirectory := AValue;
+    UpdateProviderBase;
     FProvider.ClearCache;
     FLayout.ClearImageCache;
     InvalidateLayout;
   end;
+end;
+
+procedure TCWSHelpViewer.UpdateProviderBase;
+begin
+  if FBaseDirectory <> '' then
+    FProvider.BaseDirectory := FBaseDirectory
+  else
+    FProvider.BaseDirectory := FLoadedDirectory;
 end;
 
 function TCWSHelpViewer.GetHighlightCode: Boolean;
@@ -341,13 +378,31 @@ begin
   end;
 end;
 
+function TCWSHelpViewer.GetLines: TStrings;
+begin
+  Result := FLines;
+end;
+
+procedure TCWSHelpViewer.SetLines(const AValue: TStrings);
+begin
+  FLines.Assign(AValue);
+end;
+
+function TCWSHelpViewer.GetMarkdown: string;
+begin
+  Result := FLines.Text;
+end;
+
 procedure TCWSHelpViewer.SetMarkdown(const AValue: string);
 begin
-  if (AValue = FMarkdown) and FOwnsDocument and (FDocument <> nil) then
-    Exit;
-  FMarkdown := AValue;
-  if not (csLoading in ComponentState) then
-    RebuildDocument;
+  FLines.Text := AValue;
+end;
+
+function TCWSHelpViewer.GetDocument: TCWSHelpDocument;
+begin
+  if FDocumentDirty then
+    ParseDocument;
+  Result := FDocument;
 end;
 
 procedure TCWSHelpViewer.SetStyleSheet(const AValue: TCWSHelpStyleSheet);
@@ -357,9 +412,12 @@ end;
 
 procedure TCWSHelpViewer.SetZoom(const AValue: Integer);
 begin
-  if EnsureRange(AValue, MinZoom, MaxZoom) <> FZoom then
+  if CWSHelpClampZoom(AValue) <> FZoom then
   begin
-    FZoom := EnsureRange(AValue, MinZoom, MaxZoom);
+    FZoom := CWSHelpClampZoom(AValue);
+    // decide again whether the bars are needed (they may not be when zooming out)
+    FVBar.Visible := False;
+    FHBar.Visible := False;
     UpdateLayout;
     Repaint;
   end;
@@ -385,18 +443,31 @@ begin
   Result := FZoom / 100;
 end;
 
-function TCWSHelpViewer.GetContentHeightPx: Single;
+function TCWSHelpViewer.GetContentHeight: Single;
 begin
-  Result := FLayout.ContentHeight * GetZoomFactor;
+  EnsureLayout;
+  Result := FLayout.ContentHeight;
 end;
 
-function TCWSHelpViewer.GetContentWidthPx: Single;
+function TCWSHelpViewer.GetContentWidth: Single;
 begin
-  Result := FLayout.ContentWidth * GetZoomFactor;
+  EnsureLayout;
+  Result := FLayout.ContentWidth;
+end;
+
+function TCWSHelpViewer.GetViewWidth: Single;
+begin
+  Result := FViewW / GetZoomFactor;
+end;
+
+function TCWSHelpViewer.GetViewHeight: Single;
+begin
+  Result := FViewH / GetZoomFactor;
 end;
 
 function TCWSHelpViewer.GetSelectedText: string;
 begin
+  EnsureLayout;
   Result := FLayout.SelectedText;
 end;
 
@@ -407,35 +478,35 @@ begin
     FOnStyleSheetChanged(Self);
 end;
 
-procedure TCWSHelpViewer.ProviderResolve(Sender: TObject; const ASource: string;
-  ABitmap: TBitmap; var AHandled: Boolean);
-var
-  LStream: TStream;
+procedure TCWSHelpViewer.DoResolveImage(Sender: TObject; const ASource: string;
+  var AFileName: string; var AStream: TStream);
 begin
   if Assigned(FOnResolveImage) then
-    FOnResolveImage(Self, ASource, ABitmap, AHandled);
-  if (not AHandled) and (FProject <> nil) and (FTopic <> nil) then
-  begin
-    LStream := FProject.OpenResource(FTopic, ASource);
-    if LStream <> nil then
-      try
-        try
-          ABitmap.LoadFromStream(LStream);
-          AHandled := not ABitmap.IsEmpty;
-        except
-          AHandled := False;
-        end;
-      finally
-        LStream.Free;
-      end;
-  end;
+    FOnResolveImage(Self, ASource, AFileName, AStream);
+  if (AStream = nil) and (AFileName = '') and (FProject <> nil) and (FTopic <> nil) then
+    AStream := FProject.OpenResource(FTopic, ASource);
+end;
+
+procedure TCWSHelpViewer.DoDocumentChange;
+begin
+  if Assigned(FOnDocumentChange) then
+    FOnDocumentChange(Self);
 end;
 
 { ---- loading ---- }
 
 procedure TCWSHelpViewer.LoadFromFile(const AFileName: string);
+var
+  LStream: TFileStream;
 begin
-  Markdown := TFile.ReadAllText(AFileName, TEncoding.UTF8);
+  LStream := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite);
+  try
+    FLoadedDirectory := ExtractFilePath(ExpandFileName(AFileName));
+    UpdateProviderBase;
+    LoadFromStream(LStream);
+  finally
+    LStream.Free;
+  end;
 end;
 
 procedure TCWSHelpViewer.LoadFromStream(AStream: TStream);
@@ -454,6 +525,7 @@ procedure TCWSHelpViewer.ResetViewState;
 begin
   FPendingAnchor := '';
   FPendingFind := '';
+  FPendingFindAnchor := '';
   FNeedBuild := True;
   FScrollX := 0;
   FScrollY := 0;
@@ -463,24 +535,43 @@ begin
   FPressedLink := -1;
   FLayout.ClearImageCache;
   FProvider.ClearCache;
-  UpdateLayout;
-  Repaint;
-  if Assigned(FOnDocumentChanged) then
-    FOnDocumentChanged(Self);
+  FVBar.Visible := False;
+  FHBar.Visible := False;
+  if not (csLoading in ComponentState) then
+  begin
+    UpdateLayout;
+    Repaint;
+    DoDocumentChange;
+  end;
 end;
 
-procedure TCWSHelpViewer.RebuildDocument;
+procedure TCWSHelpViewer.ParseDocument;
 begin
-  ClearMatches;
   FLayout.Clear;
   if FOwnsDocument then
     FDocument.Free;
   FDocument := nil;
+  FOwnsDocument := True;
+  FDocument := TCWSHelpMarkdownParser.ParseText(FLines.Text);
+  FDocumentDirty := False;
+  FNeedBuild := True;
+end;
+
+procedure TCWSHelpViewer.LinesChanged(Sender: TObject);
+begin
+  ClearMatches;
+  FLayout.Clear;
   FProject := nil;
   FTopic := nil;
-  FOwnsDocument := True;
-  FDocument := TCWSHelpMarkdownParser.ParseText(FMarkdown);
+  FDocumentDirty := True;
   ResetViewState;
+end;
+
+procedure TCWSHelpViewer.Clear;
+begin
+  FLines.Clear;
+  if (FProject <> nil) or not FOwnsDocument then
+    LoadDocument(nil);
 end;
 
 procedure TCWSHelpViewer.LoadDocument(ADocument: TCWSHelpDocument; AProject: TCWSHelpProject;
@@ -491,35 +582,42 @@ begin
   if FOwnsDocument then
     FDocument.Free;
   FDocument := ADocument;
-  FOwnsDocument := False;
+  FOwnsDocument := ADocument = nil;
   FProject := AProject;
   FTopic := ATopic;
-  FMarkdown := '';
+  if ADocument = nil then
+  begin
+    FProject := nil;
+    FTopic := nil;
+  end;
+  FLines.OnChange := nil;
+  try
+    FLines.Clear;
+  finally
+    FLines.OnChange := LinesChanged;
+  end;
+  FDocumentDirty := ADocument = nil;
   ResetViewState;
 end;
 
-procedure TCWSHelpViewer.UnloadDocument;
+function TCWSHelpViewer.ShowTopic(AProject: TCWSHelpProject; ATopic: TCWSHelpTopic;
+  const AAnchor: string): Boolean;
+var
+  LDocument: TCWSHelpDocument;
 begin
-  ClearMatches;
-  FLayout.Clear;
-  if FOwnsDocument then
-    FDocument.Free;
-  FDocument := nil;
-  FOwnsDocument := True;
-  FProject := nil;
-  FTopic := nil;
-  FMarkdown := '';
-  FLayout.ClearImageCache;
-  FProvider.ClearCache;
-  FVBar.Visible := False;
-  FHBar.Visible := False;
-  FScrollX := 0;
-  FScrollY := 0;
-  FTargetX := 0;
-  FTargetY := 0;
-  Repaint;
-  if Assigned(FOnDocumentChanged) then
-    FOnDocumentChanged(Self);
+  LDocument := nil;
+  if (AProject <> nil) and (ATopic <> nil) then
+    LDocument := AProject.GetDocument(ATopic);
+  Result := LDocument <> nil;
+  LoadDocument(LDocument, AProject, ATopic);
+  if Result and (AAnchor <> '') then
+    ScrollToAnchor(AAnchor);
+end;
+
+procedure TCWSHelpViewer.DetachProject(AProject: TCWSHelpProject);
+begin
+  if (AProject <> nil) and (FProject = AProject) then
+    LoadDocument(nil);
 end;
 
 procedure TCWSHelpViewer.InvalidateLayout;
@@ -538,8 +636,8 @@ var
 begin
   LList := TList<TCWSHelpHeadingInfo>.Create;
   try
-    if FDocument <> nil then
-      FDocument.Walk(
+    if Document <> nil then
+      Document.Walk(
         procedure(const ANode: TCWSHelpNode; var AContinue: Boolean)
         var
           LInfo: TCWSHelpHeadingInfo;
@@ -566,19 +664,26 @@ var
   LNeedV, LNeedH: Boolean;
   LAnchorPos, LPass: Integer;
   LHadAnchor: Boolean;
-  LViewW, LViewH: Single;
-  LRect: TRectF;
+  LViewW, LViewH, LAnchorOffset: Single;
 begin
-  if FInLayout or (FDocument = nil) or (csLoading in ComponentState) or
-     (Width < 1) or (Height < 1) then
+  // FTimer is the last part made by the constructor
+  if FInLayout or (FTimer = nil) or (csLoading in ComponentState) or
+     (csDestroying in ComponentState) or (Width < 1) or (Height < 1) then
     Exit;
   FInLayout := True;
   try
+    if FDocumentDirty then
+      ParseDocument;
     LZoom := GetZoomFactor;
+    // keep the text at the top of the view in place when the line breaks change
     LHadAnchor := FLayout.IsBuilt and (FScrollY > 0);
     LAnchorPos := 0;
+    LAnchorOffset := 0;
     if LHadAnchor then
-      LAnchorPos := FLayout.TextPosAtPoint(PointF(FScrollX / LZoom, FScrollY / LZoom));
+    begin
+      LAnchorPos := FLayout.TextPosAtPoint(PointF(0, FScrollY + 1));
+      LAnchorOffset := FScrollY - FLayout.CaretRect(LAnchorPos).Top;
+    end;
     FLayout.WrapCodeBlocks := FWrapCodeBlocks;
     LNeedV := FVBar.Visible;
     LNeedH := FHBar.Visible;
@@ -605,10 +710,7 @@ begin
     FVBar.Visible := LNeedV;
     FHBar.Visible := LNeedH;
     if LHadAnchor then
-    begin
-      LRect := FLayout.CaretRect(LAnchorPos);
-      FScrollY := LRect.Top * LZoom;
-    end;
+      FScrollY := FLayout.CaretRect(LAnchorPos).Top + LAnchorOffset;
     FScrollX := ClampX(FScrollX);
     FScrollY := ClampY(FScrollY);
     FTargetX := FScrollX;
@@ -620,36 +722,49 @@ begin
   ApplyPending;
 end;
 
+procedure TCWSHelpViewer.EnsureLayout;
+begin
+  if FDocumentDirty or FNeedBuild or not FLayout.IsBuilt then
+    UpdateLayout;
+end;
+
 procedure TCWSHelpViewer.ApplyPending;
 var
-  LAnchor, LFind: string;
+  LAnchor, LFind, LFindAnchor: string;
 begin
   if not FLayout.IsBuilt then
     Exit;
   LAnchor := FPendingAnchor;
   LFind := FPendingFind;
+  LFindAnchor := FPendingFindAnchor;
   FPendingAnchor := '';
   FPendingFind := '';
-  if LFind <> '' then
-    FindText(LFind, FPendingFindOptions);
+  FPendingFindAnchor := '';
   if LAnchor <> '' then
     ScrollToAnchor(LAnchor);
+  if LFind <> '' then
+    FindTextFromAnchor(LFind, LFindAnchor, FPendingFindOptions);
 end;
 
 procedure TCWSHelpViewer.UpdateBars;
+var
+  LZoom: Single;
 begin
   FSyncingBars := True;
   try
+    LZoom := GetZoomFactor;
     FVBar.SetBounds(Width - BarSize, 0, BarSize, FViewH);
     FHBar.SetBounds(0, Height - BarSize, FViewW, BarSize);
     FVBar.Min := 0;
-    FVBar.Max := Max(GetContentHeightPx, FViewH);
+    FVBar.Max := Max(FLayout.ContentHeight * LZoom, FViewH);
     FVBar.ViewportSize := FViewH;
-    FVBar.Value := FScrollY;
+    FVBar.SmallChange := LineScrollStep * WheelLines * LZoom;
+    FVBar.Value := FScrollY * LZoom;
     FHBar.Min := 0;
-    FHBar.Max := Max(GetContentWidthPx, FViewW);
+    FHBar.Max := Max(FLayout.ContentWidth * LZoom, FViewW);
     FHBar.ViewportSize := FViewW;
-    FHBar.Value := FScrollX;
+    FHBar.SmallChange := LineScrollStep * WheelLines * LZoom;
+    FHBar.Value := FScrollX * LZoom;
   finally
     FSyncingBars := False;
   end;
@@ -659,23 +774,30 @@ procedure TCWSHelpViewer.BarChange(Sender: TObject);
 begin
   if FSyncingBars then
     Exit;
-  SetScroll(FHBar.Value, FVBar.Value, True);
+  SetScroll(FHBar.Value / GetZoomFactor, FVBar.Value / GetZoomFactor, True);
 end;
 
 function TCWSHelpViewer.ClampX(AValue: Single): Single;
 begin
-  Result := EnsureRange(AValue, 0, Max(0, GetContentWidthPx - FViewW));
+  Result := EnsureRange(AValue, 0, Max(0, FLayout.ContentWidth - GetViewWidth));
 end;
 
 function TCWSHelpViewer.ClampY(AValue: Single): Single;
 begin
-  Result := EnsureRange(AValue, 0, Max(0, GetContentHeightPx - FViewH));
+  Result := EnsureRange(AValue, 0, Max(0, FLayout.ContentHeight - GetViewHeight));
+end;
+
+function TCWSHelpViewer.SnapToPixel(AValue: Single): Single;
+begin
+  Result := Round(AValue * GetZoomFactor) / GetZoomFactor;
 end;
 
 procedure TCWSHelpViewer.SetScroll(AX, AY: Single; AImmediate: Boolean);
 begin
-  FTargetX := ClampX(AX);
-  FTargetY := ClampY(AY);
+  EnsureLayout;
+  // snap to whole screen pixels so text stays crisp
+  FTargetX := SnapToPixel(ClampX(AX));
+  FTargetY := SnapToPixel(ClampY(AY));
   if AImmediate then
   begin
     FScrollX := FTargetX;
@@ -689,7 +811,7 @@ end;
 
 procedure TCWSHelpViewer.ScrollBy(ADX, ADY: Single);
 begin
-  SetScroll(FTargetX + ADX, FTargetY + ADY, False);
+  SetScroll(FTargetX + ADX, FTargetY + ADY, not FSmoothScrolling);
 end;
 
 procedure TCWSHelpViewer.ScrollTo(AX, AY: Single);
@@ -706,9 +828,10 @@ function TCWSHelpViewer.ScrollToAnchor(const AAnchor: string): Boolean;
 var
   LY: Single;
 begin
+  EnsureLayout;
   Result := FLayout.IsBuilt and FLayout.GetAnchorY(AAnchor, LY);
   if Result then
-    SetScroll(FTargetX, LY * GetZoomFactor, True);
+    SetScroll(FScrollX, LY, True);
   if (not Result) and (not FLayout.IsBuilt) then
     FPendingAnchor := AAnchor;
 end;
@@ -721,10 +844,11 @@ end;
 procedure TCWSHelpViewer.TimerTick(Sender: TObject);
 var
   LBusy: Boolean;
-  LDX, LDY: Single;
+  LDX, LDY, LTolerance: Single;
   LPoint: TPointF;
 begin
   LBusy := False;
+  LTolerance := 0.5 / GetZoomFactor; // half a screen pixel
   if FDragging and FDragMoved then
   begin
     LDX := 0;
@@ -739,8 +863,8 @@ begin
       LDX := FMouseX - FViewW;
     if (LDX <> 0) or (LDY <> 0) then
     begin
-      FTargetX := ClampX(FScrollX + LDX / 3);
-      FTargetY := ClampY(FScrollY + LDY / 3);
+      FTargetX := ClampX(FScrollX + LDX / GetZoomFactor / 3);
+      FTargetY := ClampY(FScrollY + LDY / GetZoomFactor / 3);
       FScrollX := FTargetX;
       FScrollY := FTargetY;
       LPoint := ViewToDoc(PointF(FMouseX, FMouseY));
@@ -750,13 +874,13 @@ begin
       LBusy := True;
     end;
   end;
-  if (Abs(FTargetY - FScrollY) > 0.5) or (Abs(FTargetX - FScrollX) > 0.5) then
+  if (Abs(FTargetY - FScrollY) > LTolerance) or (Abs(FTargetX - FScrollX) > LTolerance) then
   begin
     FScrollY := FScrollY + (FTargetY - FScrollY) * 0.35;
     FScrollX := FScrollX + (FTargetX - FScrollX) * 0.35;
-    if Abs(FTargetY - FScrollY) <= 0.5 then
+    if Abs(FTargetY - FScrollY) <= LTolerance then
       FScrollY := FTargetY;
-    if Abs(FTargetX - FScrollX) <= 0.5 then
+    if Abs(FTargetX - FScrollX) <= LTolerance then
       FScrollX := FTargetX;
     UpdateBars;
     Repaint;
@@ -778,23 +902,23 @@ var
   LZoom: Single;
 begin
   LZoom := GetZoomFactor;
-  Result := PointF((APoint.X + Round(FScrollX)) / LZoom, (APoint.Y + Round(FScrollY)) / LZoom);
+  Result := PointF((APoint.X + Round(FScrollX * LZoom)) / LZoom,
+    (APoint.Y + Round(FScrollY * LZoom)) / LZoom);
 end;
 
-procedure TCWSHelpViewer.EnsureRangeVisible(const ARange: TCWSHelpTextRange);
+procedure TCWSHelpViewer.EnsureRectVisible(const ARect: TRectF);
 var
-  LRect: TRectF;
-  LZoom, LY, LX: Single;
+  LViewW, LViewH, LNewX, LNewY: Single;
 begin
-  LZoom := GetZoomFactor;
-  LRect := FLayout.CaretRect(ARange.StartPos);
-  LY := FScrollY;
-  LX := FScrollX;
-  if (LRect.Top * LZoom < FScrollY + 20) or (LRect.Bottom * LZoom > FScrollY + FViewH - 20) then
-    LY := LRect.Top * LZoom - FViewH / 3;
-  if (LRect.Left * LZoom < FScrollX) or (LRect.Right * LZoom > FScrollX + FViewW) then
-    LX := LRect.Left * LZoom - FViewW / 3;
-  SetScroll(LX, LY, True);
+  LViewW := GetViewWidth;
+  LViewH := GetViewHeight;
+  LNewX := FScrollX;
+  LNewY := FScrollY;
+  if (ARect.Top < FScrollY + 16) or (ARect.Bottom > FScrollY + LViewH - 16) then
+    LNewY := ARect.Top - LViewH / 3;
+  if (ARect.Left < FScrollX) or (ARect.Right > FScrollX + LViewW) then
+    LNewX := ARect.Left - LViewW / 3;
+  SetScroll(LNewX, LNewY, True);
 end;
 
 procedure TCWSHelpViewer.Resize;
@@ -822,8 +946,8 @@ begin
   if (FDocument = nil) or not FLayout.IsBuilt then
     Exit;
   LZoom := GetZoomFactor;
-  LSX := Round(FScrollX);
-  LSY := Round(FScrollY);
+  LSX := Round(FScrollX * LZoom);
+  LSY := Round(FScrollY * LZoom);
   LState := Canvas.SaveState;
   try
     Canvas.IntersectClipRect(RectF(0, 0, FViewW, FViewH));
@@ -844,7 +968,7 @@ procedure TCWSHelpViewer.ActivateLink(const ATarget: TCWSHelpLinkTarget);
 var
   LHandled: Boolean;
   LParams: TStringList;
-  LPart, LPath: string;
+  LPath: string;
 begin
   LHandled := False;
   if Assigned(FOnLinkClick) then
@@ -862,9 +986,7 @@ begin
       begin
         LParams := TStringList.Create;
         try
-          for LPart in ATarget.Params.TrimLeft(['?']).Split(['&']) do
-            if LPart <> '' then
-              LParams.Add(TNetEncoding.URL.Decode(LPart));
+          CWSHelpParseLinkParams(ATarget.Params, LParams);
           FOnAppLink(Self, ATarget.Action, LParams);
         finally
           LParams.Free;
@@ -1025,10 +1147,13 @@ begin
   Handled := True;
   if (ssCtrl in Shift) or (ssCommand in Shift) then
   begin
-    Zoom := FZoom + Sign(WheelDelta) * ZoomStep;
+    if WheelDelta > 0 then
+      ZoomIn
+    else
+      ZoomOut;
     Exit;
   end;
-  LDelta := -WheelDelta / 120 * WheelStep;
+  LDelta := -WheelDelta / 120 * WheelLines * LineScrollStep;
   if ssShift in Shift then
     ScrollBy(LDelta, 0)
   else
@@ -1041,30 +1166,38 @@ procedure TCWSHelpViewer.KeyDown(var Key: Word; var KeyChar: WideChar; Shift: TS
 var
   LCtrl, LHandled: Boolean;
   LUp: WideChar;
+  LPage: Single;
 begin
+  inherited; // OnKeyDown first: it may consume the key
+  if (Key = 0) and (KeyChar = #0) then
+    Exit;
+  EnsureLayout;
+  LPage := GetViewHeight * 0.9;
   LHandled := True;
   LCtrl := (ssCtrl in Shift) or (ssCommand in Shift);
   LUp := UpCase(KeyChar);
   if LCtrl and ((Key = vkA) or (LUp = 'A')) then
     SelectAll
-  else if LCtrl and ((Key = vkC) or (LUp = 'C')) then
+  else if LCtrl and ((Key = vkC) or (Key = vkInsert) or (LUp = 'C')) then
     CopyToClipboard
-  else if LCtrl and ((Key = vkAdd) or (KeyChar = '+') or (KeyChar = '=')) then
-    Zoom := FZoom + ZoomStep
-  else if LCtrl and ((Key = vkSubtract) or (KeyChar = '-')) then
-    Zoom := FZoom - ZoomStep
-  else if LCtrl and ((Key = vkNumpad0) or (KeyChar = '0')) then
-    Zoom := 100
+  else if LCtrl and ((Key = vkAdd) or (Key = vkEqual) or (KeyChar = '+') or (KeyChar = '=')) then
+    ZoomIn
+  else if LCtrl and ((Key = vkSubtract) or (Key = vkMinus) or (KeyChar = '-')) then
+    ZoomOut
+  else if LCtrl and ((Key = vkNumpad0) or (Key = vk0) or (KeyChar = '0')) then
+    ZoomReset
+  else if (KeyChar = ' ') or (Key = vkSpace) then
+    ScrollBy(0, LPage)
   else
     case Key of
-      vkUp: ScrollBy(0, -LineStep);
-      vkDown: ScrollBy(0, LineStep);
-      vkLeft: ScrollBy(-LineStep, 0);
-      vkRight: ScrollBy(LineStep, 0);
-      vkPrior: ScrollBy(0, -(FViewH - LineStep));
-      vkNext: ScrollBy(0, FViewH - LineStep);
-      vkHome: SetScroll(0, 0, False);
-      vkEnd: SetScroll(FTargetX, GetContentHeightPx, False);
+      vkUp: ScrollBy(0, -LineScrollStep * 2);
+      vkDown: ScrollBy(0, LineScrollStep * 2);
+      vkLeft: ScrollBy(-LineScrollStep * 2, 0);
+      vkRight: ScrollBy(LineScrollStep * 2, 0);
+      vkPrior: ScrollBy(0, -LPage);
+      vkNext: ScrollBy(0, LPage);
+      vkHome: SetScroll(0, 0, not FSmoothScrolling);
+      vkEnd: SetScroll(FTargetX, FLayout.ContentHeight, not FSmoothScrolling);
     else
       LHandled := False;
     end;
@@ -1072,15 +1205,14 @@ begin
   begin
     Key := 0;
     KeyChar := #0;
-  end
-  else
-    inherited;
+  end;
 end;
 
 { ---- selection and clipboard ---- }
 
 procedure TCWSHelpViewer.SelectAll;
 begin
+  EnsureLayout;
   FLayout.SelectAll;
   Repaint;
 end;
@@ -1100,6 +1232,23 @@ begin
     LService.SetClipboard(FLayout.SelectedText);
 end;
 
+{ ---- zoom ---- }
+
+procedure TCWSHelpViewer.ZoomIn;
+begin
+  Zoom := CWSHelpZoomIn(Zoom);
+end;
+
+procedure TCWSHelpViewer.ZoomOut;
+begin
+  Zoom := CWSHelpZoomOut(Zoom);
+end;
+
+procedure TCWSHelpViewer.ZoomReset;
+begin
+  Zoom := CWSHelpDefaultZoom;
+end;
+
 { ---- search ---- }
 
 procedure TCWSHelpViewer.ClearMatches;
@@ -1109,25 +1258,33 @@ begin
   FLayout.Highlights := nil;
 end;
 
-procedure TCWSHelpViewer.ClearSearch;
+procedure TCWSHelpViewer.ClearFind;
 begin
+  FPendingFind := '';
+  FPendingFindAnchor := '';
   ClearMatches;
   Repaint;
 end;
 
-procedure TCWSHelpViewer.SelectMatch(AIndex: Integer);
+procedure TCWSHelpViewer.GoToMatch(AIndex: Integer);
+var
+  LRects: TArray<TRectF>;
 begin
+  if (AIndex < 0) or (AIndex >= Length(FMatches)) then
+    Exit;
   FCurrentMatch := AIndex;
   FLayout.SetSelection(FMatches[AIndex].StartPos, FMatches[AIndex].EndPos);
-  EnsureRangeVisible(FMatches[AIndex]);
+  LRects := FLayout.RangeRects(FMatches[AIndex]);
+  if Length(LRects) > 0 then
+    EnsureRectVisible(LRects[0]);
   Repaint;
 end;
 
 function TCWSHelpViewer.FindText(const AText: string; AOptions: TCWSHelpFindOptions): Integer;
-var
-  I: Integer;
-  LTop: Single;
 begin
+  EnsureLayout;
+  FPendingFind := '';
+  FPendingFindAnchor := '';
   ClearMatches;
   if (AText <> '') and not FLayout.IsBuilt then
   begin
@@ -1139,29 +1296,48 @@ begin
   FLayout.Highlights := FMatches;
   Result := Length(FMatches);
   if Result > 0 then
-  begin
-    LTop := FScrollY / GetZoomFactor;
-    I := 0;
-    while (I < Result - 1) and (FLayout.CaretRect(FMatches[I].StartPos).Top < LTop) do
-      Inc(I);
-    SelectMatch(I);
-  end
+    GoToMatch(0)
   else
+  begin
+    FLayout.ClearSelection;
     Repaint;
+  end;
+end;
+
+function TCWSHelpViewer.FindTextFromAnchor(const AText, AAnchor: string;
+  AOptions: TCWSHelpFindOptions): Integer;
+var
+  LY: Single;
+  LRects: TArray<TRectF>;
+  LIndex: Integer;
+begin
+  Result := FindText(AText, AOptions);
+  if FPendingFind <> '' then
+    FPendingFindAnchor := AAnchor;
+  if (Result > 1) and (AAnchor <> '') and FLayout.GetAnchorY(AAnchor, LY) then
+    for LIndex := 0 to Result - 1 do
+    begin
+      LRects := FLayout.RangeRects(FMatches[LIndex]);
+      if (Length(LRects) > 0) and (LRects[0].Top >= LY - 1) then
+      begin
+        GoToMatch(LIndex);
+        Break;
+      end;
+    end;
 end;
 
 function TCWSHelpViewer.FindNext: Boolean;
 begin
   Result := Length(FMatches) > 0;
   if Result then
-    SelectMatch((FCurrentMatch + 1) mod Length(FMatches));
+    GoToMatch((FCurrentMatch + 1) mod Length(FMatches));
 end;
 
 function TCWSHelpViewer.FindPrevious: Boolean;
 begin
   Result := Length(FMatches) > 0;
   if Result then
-    SelectMatch((FCurrentMatch - 1 + Length(FMatches)) mod Length(FMatches));
+    GoToMatch((FCurrentMatch - 1 + Length(FMatches)) mod Length(FMatches));
 end;
 
 end.

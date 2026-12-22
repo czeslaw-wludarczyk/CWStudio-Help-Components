@@ -1,5 +1,26 @@
 unit DemoMain;
 
+{ CWSHelp VCL demo: container with contents tree + full-text search, code
+  highlighting, dark / light style, content from a folder or from a zip and
+  F1 context help through TCWSHelpManager.
+
+  Command line (all optional, used for automated checks; the FMX demo has the
+  same switches except the ones marked "VCL only"):
+    -topic=<ref[#anchor]>  open a topic
+    -find=<text>           find text in the current topic
+    -scroll=<n>            scroll to n logical pixels
+    -zoom=<percent>        zoom of the viewer
+    -search=<text>         open the Search tab and run the query
+    -open=<n>              open search result n (0-based)
+    -helpsearch=<text>     open the help window on the Search tab
+    -dark                  start with the dark style sheet
+    -zip                   use Samples\HelpPack.zip
+    -f1=<n | name>         focus the control with HelpContext n (or with that
+                           name) and press the real F1 key
+    -autoclose=<ms>        close the demo after that time
+    -gdi                   force the GDI render mode (VCL only)
+    -appctx=<n>            call Application.HelpContext(n) (VCL only) }
+
 interface
 
 uses
@@ -38,6 +59,7 @@ type
     procedure ButtonHelpClick(Sender: TObject);
     procedure ButtonSearchClick(Sender: TObject);
   private
+    FScriptTimer: TTimer;
     FHelp: TCWSHelpContainer;
     FManager: TCWSHelpManager;
     FContentFolder: string;
@@ -45,6 +67,10 @@ type
     procedure LoadHelp(const APath: string);
     procedure HelpAppLink(Sender: TObject; const AAction: string; AParams: TStrings);
     procedure HelpTopicChange(Sender: TObject; const ATopic: string);
+    procedure ScriptTick(Sender: TObject);
+    function SwitchValue(const AName: string; out AValue: string): Boolean;
+    function FindF1Control(const AValue: string): TWinControl;
+    procedure PressF1(const AValue: string);
     procedure ApplyCommandLine;
     procedure RunCommandLineActions;
     procedure UpdateEngineLabel;
@@ -112,104 +138,147 @@ begin
   FHelp.OnAppLink := HelpAppLink;
   FHelp.OnTopicChange := HelpTopicChange;
   LoadHelp(FContentFolder);
+  CheckZip.Enabled := FindSamplesFolder('Samples\HelpPack.zip', '') <> '';
   ApplyCommandLine;
   UpdateEngineLabel;
 end;
 
 procedure TMainForm.FormShow(Sender: TObject);
 begin
-  TThread.ForceQueue(nil, RunCommandLineActions);
+  if FScriptTimer = nil then
+  begin
+    // a timer, not TThread.ForceQueue: its wake-up can get lost in an idle application
+    FScriptTimer := TTimer.Create(Self);
+    FScriptTimer.Interval := 50;
+    FScriptTimer.OnTimer := ScriptTick;
+  end;
+end;
+
+/// First tick: switches that need the visible form; second tick: -autoclose.
+procedure TMainForm.ScriptTick(Sender: TObject);
+var
+  LValue: string;
+  LDelay: Integer;
+begin
+  FScriptTimer.Enabled := False;
+  if FScriptTimer.Tag = 0 then
+  begin
+    FScriptTimer.Tag := 1;
+    RunCommandLineActions;
+    if SwitchValue('autoclose', LValue) then
+    begin
+      LDelay := StrToIntDef(LValue, 0);
+      if LDelay > 0 then
+      begin
+        FScriptTimer.Interval := LDelay;
+        FScriptTimer.Enabled := True;
+      end;
+    end;
+  end
+  else
+    Close;
+end;
+
+function TMainForm.SwitchValue(const AName: string; out AValue: string): Boolean;
+var
+  LIndex: Integer;
+  LArg: string;
+begin
+  AValue := '';
+  for LIndex := 1 to ParamCount do
+  begin
+    LArg := ParamStr(LIndex);
+    if SameText(LArg, '-' + AName) then
+      Exit(True);
+    if LArg.StartsWith('-' + AName + '=', True) then
+    begin
+      AValue := LArg.Substring(AName.Length + 2);
+      Exit(True);
+    end;
+  end;
+  Result := False;
 end;
 
 procedure TMainForm.ApplyCommandLine;
 var
-  LIndex: Integer;
-  LParam: string;
+  LValue: string;
 begin
-  for LIndex := 1 to ParamCount do
+  if SwitchValue('dark', LValue) then
+    CheckDark.Checked := True;
+  if SwitchValue('zip', LValue) and CheckZip.Enabled then
+    CheckZip.Checked := True;
+  if SwitchValue('gdi', LValue) then
   begin
-    LParam := ParamStr(LIndex);
-    if SameText(LParam, '-dark') then
-    begin
-      CheckDark.Checked := True;
-      FManager.StyleSheet := hfsDark;
-    end
-    else if SameText(LParam, '-zip') then
-      CheckZip.Checked := True
-    else if SameText(LParam, '-gdi') then
-    begin
-      ComboRender.ItemIndex := 2;
-      ComboRenderChange(nil);
-    end
-    else if LParam.StartsWith('-topic=', True) then
-      FHelp.GoTopic(Copy(LParam, 8, MaxInt))
-    else if LParam.StartsWith('-find=', True) then
-      FHelp.Viewer.FindText(Copy(LParam, 7, MaxInt))
-    else if LParam.StartsWith('-scroll=', True) then
-      FHelp.Viewer.ScrollTo(0, StrToIntDef(Copy(LParam, 9, MaxInt), 0))
-    else if LParam.StartsWith('-zoom=', True) then
-      FHelp.Viewer.Zoom := StrToIntDef(Copy(LParam, 7, MaxInt), 100);
+    ComboRender.ItemIndex := 2;
+    ComboRenderChange(nil);
   end;
+  if SwitchValue('zoom', LValue) then
+  begin
+    FHelp.Viewer.Zoom := StrToIntDef(LValue, 100);
+    ComboZoom.ItemIndex := ComboZoom.Items.IndexOf(IntToStr(FHelp.Viewer.Zoom) + '%');
+  end;
+  if SwitchValue('topic', LValue) then
+    FHelp.GoTopic(LValue);
+  if SwitchValue('find', LValue) then
+    FHelp.Viewer.FindText(LValue);
+  if SwitchValue('scroll', LValue) then
+    FHelp.Viewer.ScrollTo(0, StrToIntDef(LValue, 0));
 end;
 
-/// Test switches: -search=text (search tab of the embedded help), -open=N (open
-/// result N), -f1=ctx (focus the control with that HelpContext and press F1),
-/// -helpsearch=text (help window, Search tab), -quit=ms (close after a delay).
+/// Switches that need the visible form.
 procedure TMainForm.RunCommandLineActions;
 var
-  LIndex, LContext: Integer;
-  LParam: string;
-  LControl: TWinControl;
-  LQuit: Integer;
+  LValue: string;
 begin
-  LQuit := 0;
-  for LIndex := 1 to ParamCount do
+  if SwitchValue('search', LValue) then
+    FHelp.ShowSearchTab(LValue);
+  if SwitchValue('open', LValue) then
+    FHelp.OpenSearchResult(StrToIntDef(LValue, 0));
+  if SwitchValue('helpsearch', LValue) then
+    FManager.ShowSearch(LValue);
+  if SwitchValue('appctx', LValue) then
+    Application.HelpContext(StrToIntDef(LValue, 0));
+  if SwitchValue('f1', LValue) then
+    PressF1(LValue);
+end;
+
+function TMainForm.FindF1Control(const AValue: string): TWinControl;
+var
+  LIndex, LContext: Integer;
+begin
+  if TryStrToInt(AValue, LContext) and (LContext <> 0) then
   begin
-    LParam := ParamStr(LIndex);
-    if LParam.StartsWith('-search=', True) then
-      FHelp.ShowSearchTab(Copy(LParam, 9, MaxInt))
-    else if LParam.StartsWith('-open=', True) then
-      FHelp.OpenSearchResult(StrToIntDef(Copy(LParam, 7, MaxInt), 0))
-    else if LParam.StartsWith('-helpsearch=', True) then
-      FManager.ShowSearch(Copy(LParam, 13, MaxInt))
-    else if LParam.StartsWith('-appctx=', True) then
-      Application.HelpContext(StrToIntDef(Copy(LParam, 9, MaxInt), 0))
-    else if LParam.StartsWith('-f1=', True) then
-    begin
-      LContext := StrToIntDef(Copy(LParam, 5, MaxInt), 0);
-      LControl := nil;
-      if LContext = EditStart.HelpContext then
-        LControl := EditStart
-      else if LContext = ButtonInstall.HelpContext then
-        LControl := ButtonInstall
-      else if LContext = CheckFeature.HelpContext then
-        LControl := CheckFeature;
-      if (LControl <> nil) and LControl.CanFocus then
-      begin
-        LControl.SetFocus;
-        // the real path: F1 key -> WM_HELP -> TCustomForm.WMHelp -> Application.HelpContext
-        SetForegroundWindow(Handle);
-        if GetForegroundWindow = Handle then
-        begin
-          keybd_event(VK_F1, 0, 0, 0);
-          keybd_event(VK_F1, 0, KEYEVENTF_KEYUP, 0);
-        end
-        else
-        begin
-          Caption := Caption + ' (F1 simulated)';
-          Application.HelpContext(LContext);
-        end;
-      end;
-    end
-    else if LParam.StartsWith('-quit=', True) then
-      LQuit := StrToIntDef(Copy(LParam, 7, MaxInt), 0);
+    for LIndex := 0 to ComponentCount - 1 do
+      if (Components[LIndex] is TWinControl) and
+        (TWinControl(Components[LIndex]).HelpContext = LContext) then
+        Exit(TWinControl(Components[LIndex]));
+  end
+  else if FindComponent(AValue) is TWinControl then
+    Exit(TWinControl(FindComponent(AValue)));
+  Result := nil;
+end;
+
+procedure TMainForm.PressF1(const AValue: string);
+var
+  LControl: TWinControl;
+begin
+  LControl := FindF1Control(AValue);
+  if (LControl = nil) or not LControl.CanFocus then
+    Exit;
+  LControl.SetFocus;
+  // the real path: F1 key -> WM_HELP -> TCustomForm.WMHelp -> Application.HelpContext
+  SetForegroundWindow(Handle);
+  if GetForegroundWindow = Handle then
+  begin
+    keybd_event(VK_F1, 0, 0, 0);
+    keybd_event(VK_F1, 0, KEYEVENTF_KEYUP, 0);
+  end
+  else
+  begin
+    // another application is in front: never send it the key
+    Caption := Caption + ' (F1 simulated)';
+    FManager.ShowHelpFor(LControl);
   end;
-  if LQuit > 0 then
-    TThread.ForceQueue(nil,
-      procedure
-      begin
-        Close;
-      end, LQuit);
 end;
 
 procedure TMainForm.HelpAppLink(Sender: TObject; const AAction: string; AParams: TStrings);
@@ -236,12 +305,12 @@ begin
   if CheckDark.Checked then
   begin
     FHelp.Viewer.StyleSheet.LoadPreset(hspDark);
-    FManager.StyleSheet := hfsDark;
+    FManager.StylePreset := hspDark;
   end
   else
   begin
     FHelp.Viewer.StyleSheet.LoadPreset(hspLight);
-    FManager.StyleSheet := hfsLight;
+    FManager.StylePreset := hspLight;
   end;
 end;
 

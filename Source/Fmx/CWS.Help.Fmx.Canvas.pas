@@ -21,7 +21,7 @@ uses
   System.Generics.Collections,
   {$IFDEF MSWINDOWS}Winapi.Windows,{$ENDIF}
   FMX.Graphics, FMX.TextLayout,
-  CWS.Help.Core.Types, CWS.Help.Core.Canvas;
+  CWS.Help.Core.Types, CWS.Help.Core.Canvas, CWS.Help.Core.Viewer;
 
 type
   /// <summary>Image wrapping an FMX TBitmap (owned).</summary>
@@ -31,30 +31,31 @@ type
     function GetWidth: Single;
     function GetHeight: Single;
   public
+    /// <summary>Takes ownership of ABitmap.</summary>
     constructor Create(ABitmap: TBitmap);
     destructor Destroy; override;
+    /// <summary>Loads an image; returns nil when the file cannot be decoded.</summary>
+    class function FromFile(const AFileName: string): ICWSHelpImage; static;
+    class function FromStream(AStream: TStream): ICWSHelpImage; static;
     property Bitmap: TBitmap read FBitmap;
   end;
 
-  /// <summary>Handler fills ABitmap and sets Handled to supply an image.</summary>
-  TCWSHelpFmxResolveImageEvent = procedure(Sender: TObject; const ASource: string;
-    ABitmap: TBitmap; var AHandled: Boolean) of object;
-
-  /// <summary>Loads images from files (relative to BaseDirectory) or via event.</summary>
+  /// <summary>Resolves relative sources against BaseDirectory, accepts absolute
+  /// paths and calls OnResolve first. Images are cached by source.</summary>
   TCWSHelpFmxImageProvider = class(TInterfacedObject, ICWSHelpImageProvider)
   private
     FOwner: TObject;
     FBaseDirectory: string;
-    FOnResolve: TCWSHelpFmxResolveImageEvent;
+    FOnResolve: TCWSHelpResolveImageEvent;
     FCache: TDictionary<string, ICWSHelpImage>;
-    function LoadFile(const AFileName: string): ICWSHelpImage;
+    function Load(const ASource: string): ICWSHelpImage;
   public
     constructor Create(AOwner: TObject);
     destructor Destroy; override;
     function GetImage(const ASource: string): ICWSHelpImage;
     procedure ClearCache;
     property BaseDirectory: string read FBaseDirectory write FBaseDirectory;
-    property OnResolve: TCWSHelpFmxResolveImageEvent read FOnResolve write FOnResolve;
+    property OnResolve: TCWSHelpResolveImageEvent read FOnResolve write FOnResolve;
   end;
 
   /// <summary>ICWSHelpCanvas on an FMX TCanvas. Set Canvas before drawing
@@ -120,6 +121,43 @@ begin
   inherited;
 end;
 
+class function TCWSHelpFmxImage.FromFile(const AFileName: string): ICWSHelpImage;
+var
+  LStream: TFileStream;
+begin
+  Result := nil;
+  if not TFile.Exists(AFileName) then
+    Exit;
+  try
+    LStream := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite);
+  except
+    on EStreamError do
+      Exit;
+  end;
+  try
+    Result := FromStream(LStream);
+  finally
+    LStream.Free;
+  end;
+end;
+
+class function TCWSHelpFmxImage.FromStream(AStream: TStream): ICWSHelpImage;
+var
+  LBitmap: TBitmap;
+begin
+  Result := nil;
+  LBitmap := TBitmap.Create;
+  try
+    LBitmap.LoadFromStream(AStream);
+    if LBitmap.IsEmpty then
+      raise EBitmapLoadingFailed.Create('Empty image');
+  except
+    LBitmap.Free;
+    Exit;
+  end;
+  Result := TCWSHelpFmxImage.Create(LBitmap);
+end;
+
 function TCWSHelpFmxImage.GetWidth: Single;
 begin
   Result := FBitmap.Width / FBitmap.BitmapScale;
@@ -150,59 +188,57 @@ begin
   FCache.Clear;
 end;
 
-function TCWSHelpFmxImageProvider.LoadFile(const AFileName: string): ICWSHelpImage;
-var
-  LBitmap: TBitmap;
+function TCWSHelpFmxImageProvider.GetImage(const ASource: string): ICWSHelpImage;
 begin
-  Result := nil;
-  if not TFile.Exists(AFileName) then
-    Exit;
-  LBitmap := TBitmap.Create;
-  try
-    LBitmap.LoadFromFile(AFileName);
-    if LBitmap.IsEmpty then
-      FreeAndNil(LBitmap);
-  except
-    FreeAndNil(LBitmap);
+  if not FCache.TryGetValue(ASource, Result) then
+  begin
+    Result := Load(ASource);
+    FCache.AddOrSetValue(ASource, Result);
   end;
-  if LBitmap <> nil then
-    Result := TCWSHelpFmxImage.Create(LBitmap);
 end;
 
-function TCWSHelpFmxImageProvider.GetImage(const ASource: string): ICWSHelpImage;
+function TCWSHelpFmxImageProvider.Load(const ASource: string): ICWSHelpImage;
+const
+  // "file:///C:/x" -> "C:/x", but "file:///Users/x" -> "/Users/x"
+  FileUrlPrefix = {$IFDEF MSWINDOWS}'file:///'{$ELSE}'file://'{$ENDIF};
 var
-  LBitmap: TBitmap;
-  LHandled: Boolean;
-  LPath: string;
+  LFileName: string;
+  LStream: TStream;
+  LBase, LCandidate: string;
 begin
-  if FCache.TryGetValue(ASource, Result) then
-    Exit;
   Result := nil;
+  if ASource = '' then
+    Exit;
+  LFileName := '';
+  LStream := nil;
   if Assigned(FOnResolve) then
   begin
-    LBitmap := TBitmap.Create;
-    LHandled := False;
     try
-      FOnResolve(FOwner, ASource, LBitmap, LHandled);
-    except
-      LHandled := False;
+      FOnResolve(FOwner, ASource, LFileName, LStream);
+      if LStream <> nil then
+        Result := TCWSHelpFmxImage.FromStream(LStream);
+    finally
+      LStream.Free;
     end;
-    if LHandled and not LBitmap.IsEmpty then
-      Result := TCWSHelpFmxImage.Create(LBitmap)
-    else
-      LBitmap.Free;
+    if Result <> nil then
+      Exit;
   end;
-  if Result = nil then
+  if LFileName = '' then
+    LFileName := ASource;
+  if LFileName.StartsWith(FileUrlPrefix, True) then
+    LFileName := LFileName.Substring(Length(FileUrlPrefix));
+  LBase := FBaseDirectory;
+  if LBase = '' then
+    LBase := ExtractFilePath(ParamStr(0));
+  for LCandidate in [LFileName, TNetEncoding.URL.Decode(LFileName)] do
   begin
-    LPath := ASource.Replace('/', PathDelim).Replace('\', PathDelim);
-    if not TPath.IsPathRooted(LPath) then
-      LPath := TPath.Combine(FBaseDirectory, LPath);
-    Result := LoadFile(LPath);
-    if Result = nil then
-      Result := LoadFile(TNetEncoding.URL.Decode(LPath));
+    LFileName := LCandidate.Replace('/', PathDelim).Replace('\', PathDelim);
+    if not TPath.IsPathRooted(LFileName) then
+      LFileName := TPath.Combine(LBase, LFileName);
+    Result := TCWSHelpFmxImage.FromFile(LFileName);
+    if Result <> nil then
+      Exit;
   end;
-  if Result <> nil then
-    FCache.AddOrSetValue(ASource, Result);
 end;
 
 { TCWSHelpFmxCanvas }

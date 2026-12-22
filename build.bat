@@ -7,7 +7,7 @@ setlocal
 call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat"
 set ROOT=%~dp0
 set NS=-NSSystem;Winapi;System.Win
-set CORE_UNITS=Types Document InlineParser Parser Style Canvas Layout.Types InlineLayout Highlight Layout Content Project Search HelpSystem
+set CORE_UNITS=Types Document InlineParser Parser Style Viewer Canvas Layout.Types InlineLayout Highlight Layout Content Project Search HelpSystem
 for %%D in (Win32 Win32\pkg Win64 Win64\pkg Linux64 OSXARM64) do if not exist "%ROOT%build\%%D" mkdir "%ROOT%build\%%D"
 
 pushd "%ROOT%Packages"
