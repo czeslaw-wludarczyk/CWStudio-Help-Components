@@ -1,0 +1,46 @@
+{
+  "title": "CWSHelp Demo Manual",
+  "home": "index",
+  "topics": [
+    {
+      "id": "index",
+      "file": "index.md",
+      "title": "Welcome",
+      "contexts": [100],
+      "keywords": ["welcome", "navigation", "start"],
+      "children": [
+        {
+          "id": "install",
+          "title": "Installation guide",
+          "contexts": [200, 201],
+          "keywords": ["installation", "requirements", "setup"]
+        },
+        {
+          "id": "example",
+          "title": "Feature example",
+          "contexts": [300],
+          "keywords": ["markdown", "tables", "images", "code"]
+        }
+      ]
+    },
+    {
+      "id": "fmx",
+      "title": "FireMonkey demo",
+      "children": [
+        {
+          "id": "fmx-index",
+          "file": "fmx-index.md",
+          "title": "FMX demo start page",
+          "contexts": [400],
+          "keywords": ["fmx", "firemonkey", "tables"]
+        },
+        {
+          "id": "fmx-second",
+          "file": "fmx-second.md",
+          "contexts": [401],
+          "keywords": ["fmx", "anchors", "history"]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1848 @@
+unit CWS.Help.Fmx.Container;
+
+{ Composite help control: toolbar (back / forward / home, previous / next topic,
+  in-topic find), breadcrumbs, a left panel with the table of contents (tree)
+  and full-text search, a splitter and the viewer.
+
+  Content comes from a TCWSHelpProject: set Project (external, not owned),
+  or ContentPath (folder or .zip, the container owns the project), or
+  ResourceName (zip stored as RCDATA resource, owned project).
+
+  The chrome (toolbar, tabs, tree, search box and results) is painted with
+  its own palette and follows the style sheet of the viewer (ChromeTheme). }
+
+interface
+
+uses
+  System.SysUtils, System.Types, System.UITypes, System.Classes,
+  System.Generics.Collections,
+  FMX.Types, FMX.Graphics, FMX.Controls, FMX.StdCtrls, FMX.Edit, FMX.TreeView, FMX.Layouts,
+  FMX.Objects, FMX.TextLayout,
+  CWS.Help.Core.Types, CWS.Help.Core.Document, CWS.Help.Core.Layout,
+  CWS.Help.Core.Project, CWS.Help.Core.Search,
+  CWS.Help.Fmx.Canvas, CWS.Help.Fmx.Viewer;
+
+type
+  TCWSHelpContainerTopicEvent = procedure(Sender: TObject; const Topic, Anchor: string;
+    var Handled: Boolean) of object;
+
+  /// <summary>Colour scheme of the container chrome. Auto follows the
+  /// background colour of the viewer style sheet (dark background = dark).</summary>
+  TCWSHelpChromeTheme = (cctAuto, cctLight, cctDark);
+
+  TCWSHelpChromePalette = record
+    Panel: TAlphaColor;
+    InputBack: TAlphaColor;
+    Text: TAlphaColor;
+    TextDim: TAlphaColor;
+    Border: TAlphaColor;
+    Hover: TAlphaColor;
+    Pressed: TAlphaColor;
+    Selected: TAlphaColor;
+    Accent: TAlphaColor;
+  end;
+
+  /// <summary>Styled controls that report when their style was (re)applied, so the
+  /// container can recolour style parts (see TCWSHelpContainer.ApplyChrome).</summary>
+  TCWSHelpStyledTreeView = class(TTreeView)
+  private
+    FOnStyled: TNotifyEvent;
+  protected
+    procedure ApplyStyle; override;
+  public
+    property OnStyled: TNotifyEvent read FOnStyled write FOnStyled;
+  end;
+
+  TCWSHelpStyledTreeItem = class(TTreeViewItem)
+  private
+    FOnStyled: TNotifyEvent;
+    FSelRect: TRectangle;
+  protected
+    procedure ApplyStyle; override;
+  public
+    /// <summary>Selection background drawn by the container (owned by the style).</summary>
+    property SelRect: TRectangle read FSelRect write FSelRect;
+    property OnStyled: TNotifyEvent read FOnStyled write FOnStyled;
+  end;
+
+  TCWSHelpStyledEdit = class(TEdit)
+  private
+    FOnStyled: TNotifyEvent;
+  protected
+    procedure ApplyStyle; override;
+  public
+    property OnStyled: TNotifyEvent read FOnStyled write FOnStyled;
+  end;
+
+  /// <summary>Flat toolbar / tab button painted with the chrome palette.</summary>
+  TCWSHelpFlatButton = class(TControl)
+  private
+    FText: string;
+    FPalette: TCWSHelpChromePalette;
+    FActive: Boolean;
+    FUnderline: Boolean;
+    FHot: Boolean;
+    FDown: Boolean;
+    procedure SetText(const AValue: string);
+    procedure SetActive(const AValue: Boolean);
+    procedure SetPalette(const AValue: TCWSHelpChromePalette);
+  protected
+    procedure Paint; override;
+    procedure DoMouseEnter; override;
+    procedure DoMouseLeave; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Single); override;
+    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Single); override;
+    procedure EnabledChanged; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property Text: string read FText write SetText;
+    property Palette: TCWSHelpChromePalette read FPalette write SetPalette;
+    /// <summary>Tab style: bold text with an accent underline.</summary>
+    property Underline: Boolean read FUnderline write FUnderline;
+    property Active: Boolean read FActive write SetActive;
+  end;
+
+  /// <summary>Vertical splitter resizing a left-aligned Target; painted with the
+  /// chrome palette (the styled TSplitter is always light).</summary>
+  TCWSHelpSplitter = class(TControl)
+  private
+    FTarget: TControl;
+    FColor: TAlphaColor;
+    FDragging: Boolean;
+    FDownX: Single;
+    FDownWidth: Single;
+    procedure SetColor(const AValue: TAlphaColor);
+  protected
+    procedure Paint; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Single); override;
+    procedure MouseMove(Shift: TShiftState; X, Y: Single); override;
+    procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Single); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property Target: TControl read FTarget write FTarget;
+    property Color: TAlphaColor read FColor write SetColor;
+  end;
+
+  /// <summary>One full-text search hit: title, heading and a snippet with
+  /// emphasised matches.</summary>
+  TCWSHelpResultItem = class(TControl)
+  private
+    FPalette: TCWSHelpChromePalette;
+    FTitle: string;
+    FHeading: string;
+    FSnippet: string;
+    FMatches: TArray<TCWSHelpSearchMatch>;
+    FResultIndex: Integer;
+    FSelected: Boolean;
+    FHot: Boolean;
+    procedure SetSelected(const AValue: Boolean);
+    procedure SetPalette(const AValue: TCWSHelpChromePalette);
+    procedure DrawText(const ARect: TRectF; const AText: string; ABold: Boolean;
+      AColor: TAlphaColor; ASize: Single; const AMatches: TArray<TCWSHelpSearchMatch>);
+  protected
+    procedure Paint; override;
+    procedure DoMouseEnter; override;
+    procedure DoMouseLeave; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    procedure Fill(const AResult: TCWSHelpSearchResult; AIndex: Integer);
+    property Palette: TCWSHelpChromePalette read FPalette write SetPalette;
+    property ResultIndex: Integer read FResultIndex;
+    property Selected: Boolean read FSelected write SetSelected;
+  end;
+
+  TCWSHelpContainer = class(TControl)
+  private type
+    THistoryEntry = record
+      Topic: string;
+      Anchor: string;
+      ScrollY: Single;
+    end;
+  private
+    FToolbar: TRectangle;
+    FCrumbBar: TRectangle;
+    FCrumbLabel: TLabel;
+    FBackButton: TCWSHelpFlatButton;
+    FForwardButton: TCWSHelpFlatButton;
+    FHomeButton: TCWSHelpFlatButton;
+    FPrevButton: TCWSHelpFlatButton;
+    FNextButton: TCWSHelpFlatButton;
+    FFindHost: TRectangle;
+    FFindEdit: TCWSHelpStyledEdit;
+    FCountLabel: TLabel;
+    FLeftPanel: TRectangle;
+    FTabBar: TRectangle;
+    FTabContentsButton: TCWSHelpFlatButton;
+    FTabSearchButton: TCWSHelpFlatButton;
+    FTabs: TLayout;
+    FTabContents: TLayout;
+    FTabSearch: TLayout;
+    FTree: TCWSHelpStyledTreeView;
+    FSearchHost: TRectangle;
+    FSearchBar: TLayout;
+    FSearchEdit: TCWSHelpStyledEdit;
+    FResultsInfo: TLabel;
+    FResultsBox: TVertScrollBox;
+    FSearchTimer: TTimer;
+    FSplitter: TCWSHelpSplitter;
+    FViewer: TCWSHelpViewer;
+    FProject: TCWSHelpProject;
+    FOwnsProject: Boolean;
+    FSearchIndex: TCWSHelpSearchIndex;
+    FContentPath: string;
+    FResourceName: string;
+    FHomeTopic: string;
+    FShowOutline: Boolean;
+    FChromeTheme: TCWSHelpChromeTheme;
+    FPalette: TCWSHelpChromePalette;
+    FDark: Boolean;
+    FHistory: TList<THistoryEntry>;
+    FHistoryIndex: Integer;
+    FCurrentTopic: TCWSHelpTopic;
+    FTreeItems: TDictionary<TCWSHelpTopic, TTreeViewItem>;
+    FSyncing: Boolean;
+    FResults: TArray<TCWSHelpSearchResult>;
+    FResultRows: TList<TCWSHelpResultItem>;
+    FOnLinkClick: TCWSHelpLinkClickEvent;
+    FOnTopicLink: TCWSHelpContainerTopicEvent;
+    FOnAppLink: TCWSHelpAppLinkEvent;
+    FOnResolveImage: TCWSHelpFmxResolveImageEvent;
+    FOnTopicLoaded: TNotifyEvent;
+    function NewButton(const AText: string; AWidth: Single; AAlign: TAlignLayout;
+      AHandler: TNotifyEvent): TCWSHelpFlatButton;
+    function NewEdit(AHost: TRectangle; const APrompt: string): TCWSHelpStyledEdit;
+    function NewLabel(AParent: TFmxObject; AAlign: TAlignLayout; AWidth: Single): TLabel;
+    procedure SetProject(const AValue: TCWSHelpProject);
+    procedure SetContentPath(const AValue: string);
+    procedure SetResourceName(const AValue: string);
+    procedure SetHomeTopic(const AValue: string);
+    procedure SetShowOutline(const AValue: Boolean);
+    procedure SetChromeTheme(const AValue: TCWSHelpChromeTheme);
+    function GetCurrentTopicId: string;
+    procedure AttachProject(AProject: TCWSHelpProject; AOwned: Boolean);
+    procedure DetachProject;
+    procedure ReloadSource;
+    procedure BuildTree;
+    procedure AddTreeItems(AParent: TFmxObject; ATopic: TCWSHelpTopic);
+    procedure SelectTreeTopic(ATopic: TCWSHelpTopic);
+    procedure LoadTopic(ATopic: TCWSHelpTopic; const AAnchor: string; AScrollY: Single;
+      AUseScroll: Boolean; const AHighlight: string);
+    procedure SaveScroll;
+    procedure UpdateButtons;
+    procedure UpdateCount;
+    procedure UpdateBreadcrumbs;
+    procedure ShowMessageTopic(const ATitle, AText: string);
+    procedure RunSearch;
+    procedure ClearResults;
+    procedure ApplyChrome;
+    function ResolveDark: Boolean;
+    procedure ApplyEditStyle(AEdit: TEdit);
+    procedure ApplyTreeItemColors(AItem: TTreeViewItem);
+    procedure TreeApplyStyle(Sender: TObject);
+    procedure ItemApplyStyle(Sender: TObject);
+    procedure UpdateSelection;
+    procedure ColorPaths(AObject: TFmxObject);
+    procedure EditApplyStyle(Sender: TObject);
+    procedure BackClick(Sender: TObject);
+    procedure ForwardClick(Sender: TObject);
+    procedure HomeClick(Sender: TObject);
+    procedure PrevClick(Sender: TObject);
+    procedure NextClick(Sender: TObject);
+    procedure TabContentsClick(Sender: TObject);
+    procedure TabSearchClick(Sender: TObject);
+    procedure FindChange(Sender: TObject);
+    procedure FindKeyDown(Sender: TObject; var Key: Word; var KeyChar: WideChar;
+      Shift: TShiftState);
+    procedure SearchChange(Sender: TObject);
+    procedure SearchKeyDown(Sender: TObject; var Key: Word; var KeyChar: WideChar;
+      Shift: TShiftState);
+    procedure SearchTimerTick(Sender: TObject);
+    procedure ResultClick(Sender: TObject);
+    procedure TreeChange(Sender: TObject);
+    procedure ViewerLinkClick(Sender: TObject; const Target: TCWSHelpLinkTarget;
+      var Handled: Boolean);
+    procedure ViewerTopicLink(Sender: TObject; const Topic, Anchor: string);
+    procedure ViewerAppLink(Sender: TObject; const Action: string; Params: TStrings);
+    procedure ViewerResolveImage(Sender: TObject; const ASource: string;
+      ABitmap: TBitmap; var AHandled: Boolean);
+    procedure ViewerDocumentChanged(Sender: TObject);
+    procedure ViewerStyleSheetChanged(Sender: TObject);
+  protected
+    procedure Loaded; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    /// <summary>Opens a topic by id / file name / "topic:id#anchor" reference and
+    /// optionally scrolls to an anchor.</summary>
+    procedure NavigateTo(const ATopic: string; const AAnchor: string = '');
+    /// <summary>Opens ATopic (a grouping node opens its first content topic).
+    /// AHighlight is searched in the topic and highlighted.</summary>
+    procedure NavigateToTopic(ATopic: TCWSHelpTopic; const AAnchor: string = '';
+      const AHighlight: string = '');
+    function NavigateToContext(AContext: Integer): Boolean;
+    function NavigateToKeyword(const AKeyword: string): Boolean;
+    procedure GoBack;
+    procedure GoForward;
+    procedure GoHome;
+    procedure GoPreviousTopic;
+    procedure GoNextTopic;
+    function CanGoBack: Boolean;
+    function CanGoForward: Boolean;
+    /// <summary>Shows the Contents tab.</summary>
+    procedure ShowContents;
+    /// <summary>Shows the Search tab; with AText the search runs immediately.</summary>
+    procedure ShowSearch(const AText: string = '');
+    /// <summary>Rebuilds the tree and search index after the project was changed.</summary>
+    procedure RefreshProject;
+    /// <summary>Help project (external: not owned; set it to nil before freeing the project).</summary>
+    property Project: TCWSHelpProject read FProject write SetProject;
+    property OwnsProject: Boolean read FOwnsProject;
+    property Topic: TCWSHelpTopic read FCurrentTopic;
+    property CurrentTopic: string read GetCurrentTopicId;
+    property ChromePalette: TCWSHelpChromePalette read FPalette;
+  published
+    property Align;
+    property Anchors;
+    property ClipChildren;
+    property ClipParent;
+    property Enabled;
+    property Locked;
+    property Height;
+    property Hint;
+    property HitTest;
+    property Padding;
+    property Opacity;
+    property Margins;
+    property PopupMenu;
+    property Position;
+    property RotationAngle;
+    property RotationCenter;
+    property Scale;
+    property Size;
+    property TouchTargetExpansion;
+    property Visible;
+    property Width;
+    property ParentShowHint;
+    property ShowHint;
+    property TabOrder;
+    property TabStop;
+    property OnPainting;
+    property OnPaint;
+    property OnResize;
+    property OnResized;
+    property OnClick;
+    property OnDblClick;
+    property OnMouseDown;
+    property OnMouseMove;
+    property OnMouseUp;
+    property OnMouseWheel;
+    property OnMouseEnter;
+    property OnMouseLeave;
+    property Viewer: TCWSHelpViewer read FViewer;
+    /// <summary>Folder or .zip file with the help content (help.json or *.md);
+    /// the container creates and owns the project.</summary>
+    property ContentPath: string read FContentPath write SetContentPath;
+    /// <summary>Alias of ContentPath.</summary>
+    property ContentFolder: string read FContentPath write SetContentPath stored False;
+    /// <summary>Name of an RCDATA resource holding the help content as a zip.</summary>
+    property ResourceName: string read FResourceName write SetResourceName;
+    /// <summary>Topic id opened by Home; '' = home topic of the project.</summary>
+    property HomeTopic: string read FHomeTopic write SetHomeTopic;
+    /// <summary>Shows the left panel (contents and search).</summary>
+    property ShowOutline: Boolean read FShowOutline write SetShowOutline default True;
+    property ChromeTheme: TCWSHelpChromeTheme read FChromeTheme write SetChromeTheme default cctAuto;
+    property OnLinkClick: TCWSHelpLinkClickEvent read FOnLinkClick write FOnLinkClick;
+    /// <summary>Fires before the container navigates itself; set Handled to take over.</summary>
+    property OnTopicLink: TCWSHelpContainerTopicEvent read FOnTopicLink write FOnTopicLink;
+    property OnAppLink: TCWSHelpAppLinkEvent read FOnAppLink write FOnAppLink;
+    property OnResolveImage: TCWSHelpFmxResolveImageEvent read FOnResolveImage write FOnResolveImage;
+    property OnTopicLoaded: TNotifyEvent read FOnTopicLoaded write FOnTopicLoaded;
+  end;
+
+implementation
+
+uses
+  System.Math, CWS.Help.Core.Content;
+
+type
+  TStyledAccess = class(TStyledControl);
+
+const
+  PanelWidth = 260;
+  ResultHeight = 92;
+
+function LightPalette: TCWSHelpChromePalette;
+begin
+  Result.Panel := $FFF3F3F3;
+  Result.InputBack := $FFFFFFFF;
+  Result.Text := $FF1F1F1F;
+  Result.TextDim := $FF6B6B6B;
+  Result.Border := $FFD4D4D4;
+  Result.Hover := $FFE3E3E3;
+  Result.Pressed := $FFD2D2D2;
+  Result.Selected := $FFCCE4F7;
+  Result.Accent := $FF0067C0;
+end;
+
+function DarkPalette: TCWSHelpChromePalette;
+begin
+  Result.Panel := $FF2B2B2B;
+  Result.InputBack := $FF1E1E1E;
+  Result.Text := $FFE6E6E6;
+  Result.TextDim := $FF9A9A9A;
+  Result.Border := $FF454545;
+  Result.Hover := $FF3A3A3A;
+  Result.Pressed := $FF4A4A4A;
+  Result.Selected := $FF0B4F7D;
+  Result.Accent := $FF4CC2FF;
+end;
+
+{ TCWSHelpStyledTreeView }
+
+procedure TCWSHelpStyledTreeView.ApplyStyle;
+begin
+  inherited;
+  if Assigned(FOnStyled) then
+    FOnStyled(Self);
+end;
+
+{ TCWSHelpStyledTreeItem }
+
+procedure TCWSHelpStyledTreeItem.ApplyStyle;
+begin
+  FSelRect := nil;
+  inherited;
+  if Assigned(FOnStyled) then
+    FOnStyled(Self);
+end;
+
+{ TCWSHelpStyledEdit }
+
+procedure TCWSHelpStyledEdit.ApplyStyle;
+begin
+  inherited;
+  if Assigned(FOnStyled) then
+    FOnStyled(Self);
+end;
+
+{ TCWSHelpFlatButton }
+
+constructor TCWSHelpFlatButton.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FPalette := LightPalette;
+  CanFocus := False;
+  HitTest := True;
+  Cursor := crHandPoint;
+  Height := 28;
+end;
+
+procedure TCWSHelpFlatButton.SetText(const AValue: string);
+begin
+  if AValue <> FText then
+  begin
+    FText := AValue;
+    Repaint;
+  end;
+end;
+
+procedure TCWSHelpFlatButton.SetActive(const AValue: Boolean);
+begin
+  if AValue <> FActive then
+  begin
+    FActive := AValue;
+    Repaint;
+  end;
+end;
+
+procedure TCWSHelpFlatButton.SetPalette(const AValue: TCWSHelpChromePalette);
+begin
+  FPalette := AValue;
+  Repaint;
+end;
+
+procedure TCWSHelpFlatButton.DoMouseEnter;
+begin
+  inherited;
+  FHot := True;
+  Repaint;
+end;
+
+procedure TCWSHelpFlatButton.DoMouseLeave;
+begin
+  inherited;
+  FHot := False;
+  FDown := False;
+  Repaint;
+end;
+
+procedure TCWSHelpFlatButton.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+begin
+  inherited;
+  FDown := True;
+  Repaint;
+end;
+
+procedure TCWSHelpFlatButton.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+begin
+  inherited;
+  FDown := False;
+  Repaint;
+end;
+
+procedure TCWSHelpFlatButton.EnabledChanged;
+begin
+  inherited;
+  Cursor := IfThen(Enabled, crHandPoint, crDefault);
+  Repaint;
+end;
+
+procedure TCWSHelpFlatButton.Paint;
+var
+  LRect: TRectF;
+  LColor: TAlphaColor;
+begin
+  LRect := LocalRect;
+  if Enabled and not FUnderline and (FHot or FDown) then
+  begin
+    Canvas.Fill.Kind := TBrushKind.Solid;
+    Canvas.Fill.Color := IfThen(FDown, FPalette.Pressed, FPalette.Hover);
+    Canvas.FillRect(RectF(LRect.Left + 1, LRect.Top + 1, LRect.Right - 1, LRect.Bottom - 1),
+      4, 4, AllCorners, 1);
+  end
+  else if Enabled and FUnderline and FHot and not FActive then
+  begin
+    Canvas.Fill.Kind := TBrushKind.Solid;
+    Canvas.Fill.Color := FPalette.Hover;
+    Canvas.FillRect(LRect, 0, 0, [], 1);
+  end;
+  if not Enabled then
+    LColor := FPalette.TextDim and $60FFFFFF or $60000000
+  else if FUnderline and not FActive then
+    LColor := FPalette.TextDim
+  else
+    LColor := FPalette.Text;
+  Canvas.Fill.Kind := TBrushKind.Solid;
+  Canvas.Fill.Color := LColor;
+  if FUnderline and FActive then
+    Canvas.Font.Style := [TFontStyle.fsBold]
+  else
+    Canvas.Font.Style := [];
+  Canvas.Font.Size := 12;
+  Canvas.FillText(LRect, FText, False, 1, [], TTextAlign.Center, TTextAlign.Center);
+  if FUnderline and FActive then
+  begin
+    Canvas.Fill.Color := FPalette.Accent;
+    Canvas.FillRect(RectF(LRect.Left + 10, LRect.Bottom - 3, LRect.Right - 10, LRect.Bottom),
+      0, 0, [], 1);
+  end;
+end;
+
+{ TCWSHelpSplitter }
+
+constructor TCWSHelpSplitter.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  Cursor := crHSplit;
+  HitTest := True;
+  CanFocus := False;
+  AutoCapture := True;
+  Width := 5;
+end;
+
+procedure TCWSHelpSplitter.SetColor(const AValue: TAlphaColor);
+begin
+  FColor := AValue;
+  Repaint;
+end;
+
+procedure TCWSHelpSplitter.Paint;
+begin
+  Canvas.Fill.Kind := TBrushKind.Solid;
+  Canvas.Fill.Color := FColor;
+  Canvas.FillRect(LocalRect, 0, 0, [], 1);
+end;
+
+procedure TCWSHelpSplitter.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+begin
+  inherited;
+  if (Button = TMouseButton.mbLeft) and (FTarget <> nil) then
+  begin
+    FDragging := True;
+    FDownX := LocalToAbsolute(PointF(X, Y)).X;
+    FDownWidth := FTarget.Width;
+  end;
+end;
+
+procedure TCWSHelpSplitter.MouseMove(Shift: TShiftState; X, Y: Single);
+begin
+  inherited;
+  if FDragging then
+    FTarget.Width := Max(120, Min(FDownWidth + LocalToAbsolute(PointF(X, Y)).X - FDownX,
+      TControl(Parent).Width - 200));
+end;
+
+procedure TCWSHelpSplitter.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+begin
+  inherited;
+  FDragging := False;
+end;
+
+{ TCWSHelpResultItem }
+
+constructor TCWSHelpResultItem.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FPalette := LightPalette;
+  CanFocus := False;
+  HitTest := True;
+  Cursor := crHandPoint;
+  Height := ResultHeight;
+end;
+
+procedure TCWSHelpResultItem.Fill(const AResult: TCWSHelpSearchResult; AIndex: Integer);
+begin
+  FResultIndex := AIndex;
+  FTitle := AResult.Topic.Title;
+  if FTitle = '' then
+    FTitle := AResult.Topic.Id;
+  FHeading := AResult.Heading;
+  FSnippet := AResult.Snippet;
+  FMatches := AResult.Matches;
+  Repaint;
+end;
+
+procedure TCWSHelpResultItem.SetSelected(const AValue: Boolean);
+begin
+  if AValue <> FSelected then
+  begin
+    FSelected := AValue;
+    Repaint;
+  end;
+end;
+
+procedure TCWSHelpResultItem.SetPalette(const AValue: TCWSHelpChromePalette);
+begin
+  FPalette := AValue;
+  Repaint;
+end;
+
+procedure TCWSHelpResultItem.DoMouseEnter;
+begin
+  inherited;
+  FHot := True;
+  Repaint;
+end;
+
+procedure TCWSHelpResultItem.DoMouseLeave;
+begin
+  inherited;
+  FHot := False;
+  Repaint;
+end;
+
+procedure TCWSHelpResultItem.DrawText(const ARect: TRectF; const AText: string; ABold: Boolean;
+  AColor: TAlphaColor; ASize: Single; const AMatches: TArray<TCWSHelpSearchMatch>);
+var
+  LLayout: TTextLayout;
+  LBoldFont: TFont;
+  LMatch: TCWSHelpSearchMatch;
+begin
+  if AText = '' then
+    Exit;
+  LBoldFont := TFont.Create;
+  LLayout := TTextLayoutManager.DefaultTextLayout.Create(Canvas);
+  try
+    LBoldFont.Family := Canvas.Font.Family;
+    LBoldFont.Size := ASize;
+    LBoldFont.Style := [TFontStyle.fsBold];
+    LLayout.BeginUpdate;
+    try
+      LLayout.Font.Family := Canvas.Font.Family;
+      LLayout.Font.Size := ASize;
+      if ABold then
+        LLayout.Font.Style := [TFontStyle.fsBold]
+      else
+        LLayout.Font.Style := [];
+      LLayout.Text := AText;
+      LLayout.Color := AColor;
+      LLayout.WordWrap := True;
+      LLayout.Trimming := TTextTrimming.Character;
+      LLayout.HorizontalAlign := TTextAlign.Leading;
+      LLayout.VerticalAlign := TTextAlign.Leading;
+      LLayout.MaxSize := PointF(ARect.Width, ARect.Height);
+      LLayout.TopLeft := ARect.TopLeft;
+      LLayout.Opacity := AbsoluteOpacity;
+      for LMatch in AMatches do
+        if (LMatch.StartPos >= 0) and (LMatch.StartPos + LMatch.Length <= Length(AText)) then
+          LLayout.AddAttribute(TTextRange.Create(LMatch.StartPos, LMatch.Length),
+            TTextAttribute.Create(LBoldFont, FPalette.Accent));
+    finally
+      LLayout.EndUpdate;
+    end;
+    LLayout.RenderLayout(Canvas);
+  finally
+    LLayout.Free;
+    LBoldFont.Free;
+  end;
+end;
+
+procedure TCWSHelpResultItem.Paint;
+var
+  LRect: TRectF;
+  LTop: Single;
+begin
+  LRect := LocalRect;
+  if FSelected or FHot then
+  begin
+    Canvas.Fill.Kind := TBrushKind.Solid;
+    Canvas.Fill.Color := IfThen(FSelected, FPalette.Selected, FPalette.Hover);
+    Canvas.FillRect(LRect, 0, 0, [], 1);
+  end;
+  Canvas.Stroke.Kind := TBrushKind.Solid;
+  Canvas.Stroke.Color := FPalette.Border;
+  Canvas.Stroke.Thickness := 1;
+  Canvas.DrawLine(PointF(0, LRect.Bottom - 0.5), PointF(LRect.Right, LRect.Bottom - 0.5), 1);
+  LTop := 6;
+  DrawText(RectF(10, LTop, LRect.Right - 8, LTop + 18), FTitle, True, FPalette.Text, 13, nil);
+  LTop := LTop + 19;
+  if FHeading <> '' then
+  begin
+    DrawText(RectF(10, LTop, LRect.Right - 8, LTop + 15), FHeading, False, FPalette.Accent, 11, nil);
+    LTop := LTop + 16;
+  end;
+  DrawText(RectF(10, LTop, LRect.Right - 8, LRect.Bottom - 4), FSnippet, False, FPalette.TextDim,
+    11, FMatches);
+end;
+
+{ TCWSHelpContainer }
+
+constructor TCWSHelpContainer.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FHistory := TList<THistoryEntry>.Create;
+  FHistoryIndex := -1;
+  FTreeItems := TDictionary<TCWSHelpTopic, TTreeViewItem>.Create;
+  FResultRows := TList<TCWSHelpResultItem>.Create;
+  FShowOutline := True;
+  FChromeTheme := cctAuto;
+  FPalette := LightPalette;
+  SetAcceptsControls(False);
+  Width := 720;
+  Height := 440;
+
+  FToolbar := TRectangle.Create(Self);
+  FToolbar.Stored := False;
+  FToolbar.Locked := True;
+  FToolbar.HitTest := False;
+  FToolbar.Parent := Self;
+  FToolbar.Align := TAlignLayout.Top;
+  FToolbar.Height := 36;
+  FToolbar.Stroke.Kind := TBrushKind.None;
+  FToolbar.Padding.Rect := RectF(4, 4, 4, 4);
+
+  // Left-aligned controls stack in reverse creation order
+  FNextButton := NewButton('Next '#$25B6, 62, TAlignLayout.Left, NextClick);
+  FPrevButton := NewButton(#$25C0' Prev', 62, TAlignLayout.Left, PrevClick);
+  FHomeButton := NewButton('Home', 52, TAlignLayout.Left, HomeClick);
+  FForwardButton := NewButton('Forward', 62, TAlignLayout.Left, ForwardClick);
+  FBackButton := NewButton('Back', 52, TAlignLayout.Left, BackClick);
+  FHomeButton.Margins.Right := 10;
+  FPrevButton.Hint := 'Previous topic';
+  FNextButton.Hint := 'Next topic';
+
+  FFindHost := TRectangle.Create(Self);
+  FFindHost.Stored := False;
+  FFindHost.Parent := FToolbar;
+  FFindHost.Align := TAlignLayout.Right;
+  FFindHost.Width := 190;
+  FFindHost.Margins.Left := 6;
+  FFindHost.XRadius := 4;
+  FFindHost.YRadius := 4;
+  FCountLabel := NewLabel(FToolbar, TAlignLayout.Right, 70);
+  FCountLabel.TextSettings.HorzAlign := TTextAlign.Center;
+  FFindEdit := NewEdit(FFindHost, 'Find in topic');
+  FFindEdit.OnChangeTracking := FindChange;
+  FFindEdit.OnKeyDown := FindKeyDown;
+
+  FCrumbBar := TRectangle.Create(Self);
+  FCrumbBar.Stored := False;
+  FCrumbBar.Locked := True;
+  FCrumbBar.HitTest := False;
+  FCrumbBar.Parent := Self;
+  FCrumbBar.Align := TAlignLayout.Top;
+  FCrumbBar.Height := 24;
+  FCrumbBar.Stroke.Kind := TBrushKind.None;
+  FCrumbLabel := NewLabel(FCrumbBar, TAlignLayout.Client, 0);
+  FCrumbLabel.Margins.Left := 10;
+  FCrumbLabel.TextSettings.Trimming := TTextTrimming.Character;
+  FCrumbLabel.TextSettings.WordWrap := False;
+
+  FLeftPanel := TRectangle.Create(Self);
+  FLeftPanel.Stored := False;
+  FLeftPanel.Parent := Self;
+  FLeftPanel.Align := TAlignLayout.Left;
+  FLeftPanel.Width := PanelWidth;
+  FLeftPanel.Stroke.Kind := TBrushKind.None;
+
+  FTabBar := TRectangle.Create(Self);
+  FTabBar.Stored := False;
+  FTabBar.Locked := True;
+  FTabBar.Parent := FLeftPanel;
+  FTabBar.Align := TAlignLayout.Top;
+  FTabBar.Height := 30;
+  FTabBar.Fill.Kind := TBrushKind.None;
+  FTabBar.Stroke.Kind := TBrushKind.None;
+  FTabContentsButton := TCWSHelpFlatButton.Create(Self);
+  FTabContentsButton.Stored := False;
+  FTabContentsButton.Parent := FTabBar;
+  FTabContentsButton.Align := TAlignLayout.MostLeft;
+  FTabContentsButton.Width := 100;
+  FTabContentsButton.Text := 'Contents';
+  FTabContentsButton.Underline := True;
+  FTabContentsButton.Active := True;
+  FTabContentsButton.OnClick := TabContentsClick;
+  FTabSearchButton := TCWSHelpFlatButton.Create(Self);
+  FTabSearchButton.Stored := False;
+  FTabSearchButton.Parent := FTabBar;
+  FTabSearchButton.Align := TAlignLayout.Left;
+  FTabSearchButton.Width := 100;
+  FTabSearchButton.Text := 'Search';
+  FTabSearchButton.Underline := True;
+  FTabSearchButton.OnClick := TabSearchClick;
+
+  // Two plain panes instead of a TTabControl: the styled tab control paints an
+  // opaque light background that cannot be themed reliably.
+  FTabs := TLayout.Create(Self);
+  FTabs.Stored := False;
+  FTabs.Parent := FLeftPanel;
+  FTabs.Align := TAlignLayout.Client;
+  FTabContents := TLayout.Create(Self);
+  FTabContents.Stored := False;
+  FTabContents.Parent := FTabs;
+  FTabContents.Align := TAlignLayout.Client;
+  FTabSearch := TLayout.Create(Self);
+  FTabSearch.Stored := False;
+  FTabSearch.Parent := FTabs;
+  FTabSearch.Align := TAlignLayout.Client;
+  FTabSearch.Visible := False;
+
+  FTree := TCWSHelpStyledTreeView.Create(Self);
+  FTree.Stored := False;
+  FTree.Parent := FTabContents;
+  FTree.Align := TAlignLayout.Client;
+  FTree.OnChange := TreeChange;
+  FTree.OnStyled := TreeApplyStyle;
+
+  FSearchBar := TLayout.Create(Self);
+  FSearchBar.Stored := False;
+  FSearchBar.Parent := FTabSearch;
+  FSearchBar.Align := TAlignLayout.Top;
+  FSearchBar.Height := 40;
+  FSearchBar.Padding.Rect := RectF(8, 8, 8, 4);
+  FSearchHost := TRectangle.Create(Self);
+  FSearchHost.Stored := False;
+  FSearchHost.Parent := FSearchBar;
+  FSearchHost.Align := TAlignLayout.Client;
+  FSearchHost.XRadius := 4;
+  FSearchHost.YRadius := 4;
+  FSearchEdit := NewEdit(FSearchHost, 'Search all topics');
+  FSearchEdit.OnChangeTracking := SearchChange;
+  FSearchEdit.OnKeyDown := SearchKeyDown;
+  FResultsInfo := NewLabel(FTabSearch, TAlignLayout.Top, 0);
+  FResultsInfo.Height := 22;
+  FResultsInfo.Margins.Left := 10;
+  FResultsInfo.Margins.Right := 10;
+  FResultsBox := TVertScrollBox.Create(Self);
+  FResultsBox.Stored := False;
+  FResultsBox.Parent := FTabSearch;
+  FResultsBox.Align := TAlignLayout.Client;
+  FResultsBox.ShowScrollBars := True;
+
+  FSearchTimer := TTimer.Create(Self);
+  FSearchTimer.Enabled := False;
+  FSearchTimer.Interval := 300;
+  FSearchTimer.OnTimer := SearchTimerTick;
+
+  FSplitter := TCWSHelpSplitter.Create(Self);
+  FSplitter.Target := FLeftPanel;
+  FSplitter.Stored := False;
+  FSplitter.Parent := Self;
+  FSplitter.Align := TAlignLayout.Left;
+  FSplitter.Width := 5;
+
+  FViewer := TCWSHelpViewer.Create(Self);
+  FViewer.Name := 'Viewer';
+  FViewer.SetSubComponent(True);
+  FViewer.Stored := False;
+  FViewer.Parent := Self;
+  FViewer.Align := TAlignLayout.Client;
+  FViewer.OnLinkClick := ViewerLinkClick;
+  FViewer.OnTopicLink := ViewerTopicLink;
+  FViewer.OnAppLink := ViewerAppLink;
+  FViewer.OnResolveImage := ViewerResolveImage;
+  FViewer.OnDocumentChanged := ViewerDocumentChanged;
+  FViewer.OnStyleSheetChanged := ViewerStyleSheetChanged;
+  ApplyChrome;
+  UpdateButtons;
+end;
+
+destructor TCWSHelpContainer.Destroy;
+begin
+  FSearchTimer.Enabled := False;
+  DetachProject;
+  FResultRows.Free;
+  FTreeItems.Free;
+  FHistory.Free;
+  inherited;
+end;
+
+function TCWSHelpContainer.NewButton(const AText: string; AWidth: Single; AAlign: TAlignLayout;
+  AHandler: TNotifyEvent): TCWSHelpFlatButton;
+begin
+  Result := TCWSHelpFlatButton.Create(Self);
+  Result.Stored := False;
+  Result.Parent := FToolbar;
+  Result.Align := AAlign;
+  Result.Width := AWidth;
+  Result.Text := AText;
+  Result.Margins.Right := 2;
+  Result.OnClick := AHandler;
+end;
+
+function TCWSHelpContainer.NewLabel(AParent: TFmxObject; AAlign: TAlignLayout;
+  AWidth: Single): TLabel;
+begin
+  Result := TLabel.Create(Self);
+  Result.Stored := False;
+  Result.Parent := AParent;
+  Result.Align := AAlign;
+  if AWidth > 0 then
+    Result.Width := AWidth;
+  Result.StyledSettings := Result.StyledSettings - [TStyledSetting.FontColor];
+  Result.HitTest := False;
+end;
+
+function TCWSHelpContainer.NewEdit(AHost: TRectangle; const APrompt: string): TCWSHelpStyledEdit;
+begin
+  Result := TCWSHelpStyledEdit.Create(Self);
+  Result.Stored := False;
+  Result.StyleLookup := 'transparentedit';
+  Result.Parent := AHost;
+  Result.Align := TAlignLayout.Client;
+  Result.Margins.Rect := RectF(4, 0, 4, 0);
+  Result.TextPrompt := APrompt;
+  Result.StyledSettings := Result.StyledSettings - [TStyledSetting.FontColor];
+  Result.OnStyled := EditApplyStyle;
+end;
+
+procedure TCWSHelpContainer.Loaded;
+begin
+  inherited;
+  ReloadSource;
+  ApplyChrome;
+end;
+
+{ ---- properties ---- }
+
+function TCWSHelpContainer.GetCurrentTopicId: string;
+begin
+  if FCurrentTopic <> nil then
+    Result := FCurrentTopic.Id
+  else
+    Result := '';
+end;
+
+procedure TCWSHelpContainer.SetProject(const AValue: TCWSHelpProject);
+begin
+  if (AValue = FProject) and not FOwnsProject then
+    Exit;
+  FContentPath := '';
+  FResourceName := '';
+  AttachProject(AValue, False);
+end;
+
+procedure TCWSHelpContainer.SetContentPath(const AValue: string);
+begin
+  if AValue = FContentPath then
+    Exit;
+  FContentPath := AValue;
+  if AValue <> '' then
+    FResourceName := '';
+  if not (csLoading in ComponentState) then
+    ReloadSource;
+end;
+
+procedure TCWSHelpContainer.SetResourceName(const AValue: string);
+begin
+  if AValue = FResourceName then
+    Exit;
+  FResourceName := AValue;
+  if AValue <> '' then
+    FContentPath := '';
+  if not (csLoading in ComponentState) then
+    ReloadSource;
+end;
+
+procedure TCWSHelpContainer.ReloadSource;
+var
+  LProject: TCWSHelpProject;
+begin
+  if csDesigning in ComponentState then
+    Exit;
+  if FContentPath <> '' then
+  begin
+    if FOwnsProject or (FProject = nil) then
+    begin
+      LProject := TCWSHelpProject.CreateFromPath(FContentPath);
+      AttachProject(LProject, True);
+    end;
+  end
+  else if FResourceName <> '' then
+  begin
+    if FOwnsProject or (FProject = nil) then
+    begin
+      LProject := TCWSHelpProject.Create(TCWSHelpResourceSource.Create(FResourceName), True);
+      try
+        LProject.Load;
+      except
+        LProject.Free;
+        raise;
+      end;
+      AttachProject(LProject, True);
+    end;
+  end
+  else if FOwnsProject then
+    AttachProject(nil, False);
+end;
+
+procedure TCWSHelpContainer.SetHomeTopic(const AValue: string);
+begin
+  FHomeTopic := AValue;
+end;
+
+procedure TCWSHelpContainer.SetShowOutline(const AValue: Boolean);
+begin
+  FShowOutline := AValue;
+  FLeftPanel.Visible := AValue;
+  FSplitter.Visible := AValue;
+end;
+
+procedure TCWSHelpContainer.SetChromeTheme(const AValue: TCWSHelpChromeTheme);
+begin
+  if AValue <> FChromeTheme then
+  begin
+    FChromeTheme := AValue;
+    ApplyChrome;
+  end;
+end;
+
+{ ---- project ---- }
+
+procedure TCWSHelpContainer.DetachProject;
+begin
+  if FViewer <> nil then
+    FViewer.UnloadDocument;
+  FCurrentTopic := nil;
+  if FTreeItems <> nil then
+    FTreeItems.Clear;
+  if FTree <> nil then
+    FTree.Clear;
+  ClearResults;
+  FreeAndNil(FSearchIndex);
+  if FOwnsProject then
+    FProject.Free;
+  FProject := nil;
+  FOwnsProject := False;
+  if FHistory <> nil then
+    FHistory.Clear;
+  FHistoryIndex := -1;
+end;
+
+procedure TCWSHelpContainer.AttachProject(AProject: TCWSHelpProject; AOwned: Boolean);
+begin
+  DetachProject;
+  FProject := AProject;
+  FOwnsProject := AOwned and (AProject <> nil);
+  if FProject <> nil then
+  begin
+    FSearchIndex := TCWSHelpSearchIndex.Create(FProject);
+    BuildTree;
+    if not (csLoading in ComponentState) and not (csDesigning in ComponentState) then
+      GoHome;
+  end;
+  UpdateButtons;
+  UpdateBreadcrumbs;
+end;
+
+procedure TCWSHelpContainer.RefreshProject;
+begin
+  if FProject = nil then
+    Exit;
+  FSearchIndex.Invalidate;
+  BuildTree;
+  SelectTreeTopic(FCurrentTopic);
+end;
+
+procedure TCWSHelpContainer.ApplyTreeItemColors(AItem: TTreeViewItem);
+begin
+  AItem.StyledSettings := AItem.StyledSettings - [TStyledSetting.FontColor];
+  AItem.TextSettings.FontColor := FPalette.Text;
+end;
+
+procedure TCWSHelpContainer.AddTreeItems(AParent: TFmxObject; ATopic: TCWSHelpTopic);
+var
+  LItem: TTreeViewItem;
+  LIndex: Integer;
+  LTitle: string;
+begin
+  LItem := TCWSHelpStyledTreeItem.Create(FTree);
+  LTitle := ATopic.Title;
+  if LTitle = '' then
+    LTitle := ATopic.Id;
+  LItem.Text := LTitle;
+  LItem.TagObject := ATopic;
+  ApplyTreeItemColors(LItem);
+  TCWSHelpStyledTreeItem(LItem).OnStyled := ItemApplyStyle;
+  LItem.Parent := AParent;
+  FTreeItems.AddOrSetValue(ATopic, LItem);
+  for LIndex := 0 to ATopic.ChildCount - 1 do
+    AddTreeItems(LItem, ATopic[LIndex]);
+end;
+
+procedure TCWSHelpContainer.BuildTree;
+var
+  LIndex: Integer;
+begin
+  FSyncing := True;
+  FTree.BeginUpdate;
+  try
+    FTreeItems.Clear;
+    FTree.Clear;
+    if FProject <> nil then
+      for LIndex := 0 to FProject.RootCount - 1 do
+        AddTreeItems(FTree, FProject.Roots[LIndex]);
+    FTree.ExpandAll;
+  finally
+    FTree.EndUpdate;
+    FSyncing := False;
+  end;
+end;
+
+procedure TCWSHelpContainer.SelectTreeTopic(ATopic: TCWSHelpTopic);
+var
+  LItem: TTreeViewItem;
+  LParent: TFmxObject;
+begin
+  if ATopic = nil then
+    Exit;
+  if FTreeItems.TryGetValue(ATopic, LItem) then
+  begin
+    FSyncing := True;
+    try
+      LParent := LItem.Parent;
+      while LParent is TTreeViewItem do
+      begin
+        TTreeViewItem(LParent).IsExpanded := True;
+        LParent := LParent.Parent;
+      end;
+      FTree.Selected := LItem;
+      UpdateSelection;
+    finally
+      FSyncing := False;
+    end;
+  end;
+end;
+
+procedure TCWSHelpContainer.TreeChange(Sender: TObject);
+var
+  LTopic: TCWSHelpTopic;
+begin
+  UpdateSelection;
+  if FSyncing or (FTree.Selected = nil) or not (FTree.Selected.TagObject is TCWSHelpTopic) then
+    Exit;
+  LTopic := TCWSHelpTopic(FTree.Selected.TagObject);
+  if LTopic.HasContent then
+    NavigateToTopic(LTopic)
+  else
+    FTree.Selected.IsExpanded := True;
+end;
+
+{ ---- navigation ---- }
+
+procedure TCWSHelpContainer.ShowMessageTopic(const ATitle, AText: string);
+begin
+  FViewer.UnloadDocument;
+  FViewer.Markdown := '# ' + ATitle + sLineBreak + sLineBreak + AText;
+end;
+
+procedure TCWSHelpContainer.LoadTopic(ATopic: TCWSHelpTopic; const AAnchor: string;
+  AScrollY: Single; AUseScroll: Boolean; const AHighlight: string);
+var
+  LDoc: TCWSHelpDocument;
+begin
+  FSyncing := True;
+  try
+    FFindEdit.Text := '';
+  finally
+    FSyncing := False;
+  end;
+  LDoc := FProject.GetDocument(ATopic);
+  if LDoc <> nil then
+    FViewer.LoadDocument(LDoc, FProject, ATopic)
+  else
+    ShowMessageTopic('Topic not found', 'The topic `' + ATopic.Id +
+      '` has no readable content in the help project.');
+  FCurrentTopic := ATopic;
+  if AUseScroll then
+    FViewer.ScrollTo(0, AScrollY)
+  else if AAnchor <> '' then
+    FViewer.ScrollToAnchor(AAnchor);
+  if AHighlight <> '' then
+  begin
+    FSyncing := True;
+    try
+      FFindEdit.Text := AHighlight;
+    finally
+      FSyncing := False;
+    end;
+    FViewer.FindText(AHighlight);
+  end;
+  SelectTreeTopic(ATopic);
+  UpdateBreadcrumbs;
+  UpdateCount;
+  if Assigned(FOnTopicLoaded) then
+    FOnTopicLoaded(Self);
+end;
+
+procedure TCWSHelpContainer.SaveScroll;
+var
+  LEntry: THistoryEntry;
+begin
+  if (FHistoryIndex >= 0) and (FHistoryIndex < FHistory.Count) then
+  begin
+    LEntry := FHistory[FHistoryIndex];
+    LEntry.ScrollY := FViewer.ScrollY;
+    FHistory[FHistoryIndex] := LEntry;
+  end;
+end;
+
+procedure TCWSHelpContainer.NavigateTo(const ATopic, AAnchor: string);
+var
+  LTopic: TCWSHelpTopic;
+  LAnchor: string;
+begin
+  if FProject = nil then
+    Exit;
+  LAnchor := AAnchor;
+  if ATopic = '' then
+    LTopic := FCurrentTopic
+  else if not FProject.ResolveTopicRef(ATopic, LTopic, LAnchor) then
+    LTopic := nil
+  else if AAnchor <> '' then
+    LAnchor := AAnchor;
+  if LTopic = nil then
+  begin
+    if ATopic <> '' then
+    begin
+      SaveScroll;
+      ShowMessageTopic('Topic not found', 'The topic `' + ATopic +
+        '` does not exist in the help project.');
+    end;
+    Exit;
+  end;
+  NavigateToTopic(LTopic, LAnchor);
+end;
+
+procedure TCWSHelpContainer.NavigateToTopic(ATopic: TCWSHelpTopic; const AAnchor: string;
+  const AHighlight: string);
+var
+  LEntry: THistoryEntry;
+  LTopic: TCWSHelpTopic;
+begin
+  if FProject = nil then
+    Exit;
+  LTopic := FProject.ContentTopic(ATopic);
+  if LTopic = nil then
+    LTopic := ATopic;
+  if LTopic = nil then
+    Exit;
+  SaveScroll;
+  while FHistory.Count > FHistoryIndex + 1 do
+    FHistory.Delete(FHistory.Count - 1);
+  LEntry.Topic := LTopic.Id;
+  LEntry.Anchor := AAnchor;
+  LEntry.ScrollY := 0;
+  FHistory.Add(LEntry);
+  FHistoryIndex := FHistory.Count - 1;
+  if (LTopic = FCurrentTopic) and (FViewer.Document <> nil) and (AHighlight = '') then
+  begin
+    if AAnchor <> '' then
+      FViewer.ScrollToAnchor(AAnchor)
+    else
+      FViewer.ScrollToTop;
+  end
+  else
+    LoadTopic(LTopic, AAnchor, 0, False, AHighlight);
+  UpdateButtons;
+end;
+
+function TCWSHelpContainer.NavigateToContext(AContext: Integer): Boolean;
+var
+  LTopic: TCWSHelpTopic;
+begin
+  LTopic := nil;
+  if FProject <> nil then
+    LTopic := FProject.FindByContext(AContext);
+  Result := LTopic <> nil;
+  if Result then
+    NavigateToTopic(LTopic);
+end;
+
+function TCWSHelpContainer.NavigateToKeyword(const AKeyword: string): Boolean;
+var
+  LTopics: TArray<TCWSHelpTopic>;
+begin
+  Result := False;
+  if FProject = nil then
+    Exit;
+  LTopics := FProject.FindByKeyword(AKeyword);
+  Result := Length(LTopics) > 0;
+  if Result then
+    NavigateToTopic(LTopics[0]);
+end;
+
+procedure TCWSHelpContainer.GoBack;
+var
+  LEntry: THistoryEntry;
+begin
+  if not CanGoBack then
+    Exit;
+  SaveScroll;
+  Dec(FHistoryIndex);
+  LEntry := FHistory[FHistoryIndex];
+  LoadTopic(FProject.FindTopic(LEntry.Topic), LEntry.Anchor, LEntry.ScrollY, True, '');
+  UpdateButtons;
+end;
+
+procedure TCWSHelpContainer.GoForward;
+var
+  LEntry: THistoryEntry;
+begin
+  if not CanGoForward then
+    Exit;
+  SaveScroll;
+  Inc(FHistoryIndex);
+  LEntry := FHistory[FHistoryIndex];
+  LoadTopic(FProject.FindTopic(LEntry.Topic), LEntry.Anchor, LEntry.ScrollY, True, '');
+  UpdateButtons;
+end;
+
+procedure TCWSHelpContainer.GoHome;
+var
+  LTopic: TCWSHelpTopic;
+begin
+  if FProject = nil then
+    Exit;
+  LTopic := nil;
+  if FHomeTopic <> '' then
+    LTopic := FProject.FindTopic(FHomeTopic);
+  if LTopic = nil then
+    LTopic := FProject.Home;
+  if LTopic <> nil then
+    NavigateToTopic(LTopic);
+end;
+
+procedure TCWSHelpContainer.GoPreviousTopic;
+begin
+  if (FProject <> nil) and (FCurrentTopic <> nil) then
+    NavigateToTopic(FProject.PreviousTopic(FCurrentTopic));
+end;
+
+procedure TCWSHelpContainer.GoNextTopic;
+begin
+  if (FProject <> nil) and (FCurrentTopic <> nil) then
+    NavigateToTopic(FProject.NextTopic(FCurrentTopic));
+end;
+
+function TCWSHelpContainer.CanGoBack: Boolean;
+begin
+  Result := (FProject <> nil) and (FHistoryIndex > 0);
+end;
+
+function TCWSHelpContainer.CanGoForward: Boolean;
+begin
+  Result := (FProject <> nil) and (FHistoryIndex < FHistory.Count - 1);
+end;
+
+procedure TCWSHelpContainer.UpdateButtons;
+begin
+  FBackButton.Enabled := CanGoBack;
+  FForwardButton.Enabled := CanGoForward;
+  FHomeButton.Enabled := FProject <> nil;
+  FPrevButton.Enabled := (FProject <> nil) and (FCurrentTopic <> nil) and
+    (FProject.PreviousTopic(FCurrentTopic) <> nil);
+  FNextButton.Enabled := (FProject <> nil) and (FCurrentTopic <> nil) and
+    (FProject.NextTopic(FCurrentTopic) <> nil);
+end;
+
+procedure TCWSHelpContainer.UpdateBreadcrumbs;
+var
+  LTopics: TArray<TCWSHelpTopic>;
+  LTopic: TCWSHelpTopic;
+  LText, LTitle: string;
+begin
+  LText := '';
+  if (FProject <> nil) and (FCurrentTopic <> nil) then
+  begin
+    LTopics := FProject.Breadcrumbs(FCurrentTopic);
+    for LTopic in LTopics do
+    begin
+      LTitle := LTopic.Title;
+      if LTitle = '' then
+        LTitle := LTopic.Id;
+      if LText <> '' then
+        LText := LText + '  ' + #$203A + '  ';
+      LText := LText + LTitle;
+    end;
+  end;
+  FCrumbLabel.Text := LText;
+  UpdateButtons;
+end;
+
+procedure TCWSHelpContainer.BackClick(Sender: TObject);
+begin
+  GoBack;
+end;
+
+procedure TCWSHelpContainer.ForwardClick(Sender: TObject);
+begin
+  GoForward;
+end;
+
+procedure TCWSHelpContainer.HomeClick(Sender: TObject);
+begin
+  GoHome;
+end;
+
+procedure TCWSHelpContainer.PrevClick(Sender: TObject);
+begin
+  GoPreviousTopic;
+end;
+
+procedure TCWSHelpContainer.NextClick(Sender: TObject);
+begin
+  GoNextTopic;
+end;
+
+{ ---- in-topic find ---- }
+
+procedure TCWSHelpContainer.UpdateCount;
+begin
+  if FFindEdit.Text = '' then
+    FCountLabel.Text := ''
+  else if FViewer.MatchCount = 0 then
+    FCountLabel.Text := 'No matches'
+  else
+    FCountLabel.Text := Format('%d / %d', [FViewer.CurrentMatch + 1, FViewer.MatchCount]);
+end;
+
+procedure TCWSHelpContainer.FindChange(Sender: TObject);
+begin
+  if FSyncing then
+    Exit;
+  FViewer.FindText(FFindEdit.Text);
+  UpdateCount;
+end;
+
+procedure TCWSHelpContainer.FindKeyDown(Sender: TObject; var Key: Word;
+  var KeyChar: WideChar; Shift: TShiftState);
+begin
+  if Key = vkReturn then
+  begin
+    if ssShift in Shift then
+      FViewer.FindPrevious
+    else
+      FViewer.FindNext;
+    UpdateCount;
+    Key := 0;
+  end
+  else if Key = vkEscape then
+  begin
+    FFindEdit.Text := '';
+    Key := 0;
+  end;
+end;
+
+{ ---- full-text search ---- }
+
+procedure TCWSHelpContainer.ClearResults;
+var
+  LRow: TCWSHelpResultItem;
+begin
+  if FResultRows <> nil then
+  begin
+    for LRow in FResultRows do
+      LRow.Free;
+    FResultRows.Clear;
+  end;
+  FResults := nil;
+end;
+
+procedure TCWSHelpContainer.ShowContents;
+begin
+  FTabSearch.Visible := False;
+  FTabContents.Visible := True;
+  FTabContentsButton.Active := True;
+  FTabSearchButton.Active := False;
+  if not FLeftPanel.Visible then
+    ShowOutline := True;
+end;
+
+procedure TCWSHelpContainer.ShowSearch(const AText: string);
+begin
+  if not FLeftPanel.Visible then
+    ShowOutline := True;
+  FTabContents.Visible := False;
+  FTabSearch.Visible := True;
+  FTabContentsButton.Active := False;
+  FTabSearchButton.Active := True;
+  if AText <> '' then
+  begin
+    FSearchEdit.Text := AText;
+    RunSearch;
+  end;
+  if FSearchEdit.CanFocus and (Root <> nil) then
+    FSearchEdit.SetFocus;
+end;
+
+procedure TCWSHelpContainer.TabContentsClick(Sender: TObject);
+begin
+  ShowContents;
+end;
+
+procedure TCWSHelpContainer.TabSearchClick(Sender: TObject);
+begin
+  ShowSearch;
+end;
+
+procedure TCWSHelpContainer.SearchChange(Sender: TObject);
+begin
+  FSearchTimer.Enabled := False;
+  FSearchTimer.Enabled := True;
+end;
+
+procedure TCWSHelpContainer.SearchTimerTick(Sender: TObject);
+begin
+  FSearchTimer.Enabled := False;
+  RunSearch;
+end;
+
+procedure TCWSHelpContainer.SearchKeyDown(Sender: TObject; var Key: Word;
+  var KeyChar: WideChar; Shift: TShiftState);
+begin
+  if Key = vkReturn then
+  begin
+    RunSearch;
+    if (Length(FResults) > 0) and (FResultRows.Count > 0) then
+      ResultClick(FResultRows[0]);
+    Key := 0;
+  end
+  else if Key = vkEscape then
+  begin
+    FSearchEdit.Text := '';
+    Key := 0;
+  end;
+end;
+
+procedure TCWSHelpContainer.RunSearch;
+var
+  LIndex: Integer;
+  LRow: TCWSHelpResultItem;
+  LQuery: string;
+begin
+  FSearchTimer.Enabled := False;
+  ClearResults;
+  LQuery := Trim(FSearchEdit.Text);
+  if (FSearchIndex = nil) or (LQuery = '') then
+  begin
+    FResultsInfo.Text := '';
+    Exit;
+  end;
+  FResults := FSearchIndex.Search(LQuery, 50);
+  if Length(FResults) = 0 then
+    FResultsInfo.Text := 'No results'
+  else
+    FResultsInfo.Text := Format('%d result(s)', [Length(FResults)]);
+  FResultsBox.BeginUpdate;
+  try
+    for LIndex := 0 to High(FResults) do
+    begin
+      LRow := TCWSHelpResultItem.Create(Self);
+      LRow.Stored := False;
+      LRow.Palette := FPalette;
+      LRow.Fill(FResults[LIndex], LIndex);
+      LRow.Align := TAlignLayout.Top;
+      LRow.Position.Y := LIndex * ResultHeight;
+      LRow.Height := ResultHeight;
+      LRow.OnClick := ResultClick;
+      LRow.Parent := FResultsBox;
+      FResultRows.Add(LRow);
+    end;
+  finally
+    FResultsBox.EndUpdate;
+  end;
+  FResultsBox.ViewportPosition := PointF(0, 0);
+end;
+
+procedure TCWSHelpContainer.ResultClick(Sender: TObject);
+var
+  LRow: TCWSHelpResultItem;
+  LResult: TCWSHelpSearchResult;
+  LTerm: string;
+  LRowItem: TCWSHelpResultItem;
+begin
+  if not (Sender is TCWSHelpResultItem) then
+    Exit;
+  LRow := TCWSHelpResultItem(Sender);
+  if (LRow.ResultIndex < 0) or (LRow.ResultIndex > High(FResults)) then
+    Exit;
+  for LRowItem in FResultRows do
+    LRowItem.Selected := LRowItem = LRow;
+  LResult := FResults[LRow.ResultIndex];
+  LTerm := '';
+  if Length(LResult.Matches) > 0 then
+    LTerm := Copy(LResult.Snippet, LResult.Matches[0].StartPos + 1, LResult.Matches[0].Length);
+  NavigateToTopic(LResult.Topic, LResult.Anchor, LTerm);
+end;
+
+{ ---- chrome theme ---- }
+
+function TCWSHelpContainer.ResolveDark: Boolean;
+var
+  LColor: TAlphaColor;
+  LLuma: Single;
+begin
+  case FChromeTheme of
+    cctLight:
+      Result := False;
+    cctDark:
+      Result := True;
+  else
+    LColor := FViewer.StyleSheet.Body.BackColor;
+    if CWSHelpIsNullColor(LColor) then
+      Result := False
+    else
+    begin
+      LLuma := (TAlphaColorRec(LColor).R * 0.299 + TAlphaColorRec(LColor).G * 0.587 +
+        TAlphaColorRec(LColor).B * 0.114) / 255;
+      Result := LLuma < 0.5;
+    end;
+  end;
+end;
+
+procedure TCWSHelpContainer.EditApplyStyle(Sender: TObject);
+begin
+  ApplyEditStyle(TEdit(Sender));
+end;
+
+procedure TCWSHelpContainer.ApplyEditStyle(AEdit: TEdit);
+var
+  LObject: TFmxObject;
+begin
+  AEdit.TextSettings.FontColor := FPalette.Text;
+  LObject := AEdit.FindStyleResource('prompt');
+  if LObject is TText then
+    TText(LObject).Color := FPalette.TextDim
+  else if LObject is TLabel then
+    TLabel(LObject).TextSettings.FontColor := FPalette.TextDim;
+end;
+
+procedure TCWSHelpContainer.TreeApplyStyle(Sender: TObject);
+var
+  LObject: TFmxObject;
+begin
+  // the style background is a bitmap object: hide it, the panel colour shows through
+  LObject := FTree.FindStyleResource('background');
+  if LObject is TControl then
+    TControl(LObject).Opacity := 0;
+  LObject := FTree.FindStyleResource('selection');
+  if LObject is TControl then
+    TControl(LObject).Visible := False;
+end;
+
+procedure TCWSHelpContainer.ColorPaths(AObject: TFmxObject);
+var
+  LIndex: Integer;
+begin
+  if AObject is TPath then
+  begin
+    TPath(AObject).Fill.Kind := TBrushKind.Solid;
+    TPath(AObject).Fill.Color := FPalette.TextDim;
+  end;
+  for LIndex := 0 to AObject.ChildrenCount - 1 do
+    ColorPaths(AObject.Children[LIndex]);
+end;
+
+procedure TCWSHelpContainer.UpdateSelection;
+var
+  LItem: TTreeViewItem;
+begin
+  for LItem in FTreeItems.Values do
+    if TCWSHelpStyledTreeItem(LItem).SelRect <> nil then
+    begin
+      TCWSHelpStyledTreeItem(LItem).SelRect.Fill.Color := FPalette.Selected;
+      TCWSHelpStyledTreeItem(LItem).SelRect.Visible := LItem.IsSelected;
+    end;
+end;
+
+procedure TCWSHelpContainer.ItemApplyStyle(Sender: TObject);
+var
+  LItem: TTreeViewItem;
+  LObject: TFmxObject;
+  LRoot: TControl;
+  LRect: TRectangle;
+begin
+  LItem := TTreeViewItem(Sender);
+  LRoot := TStyledAccess(LItem).ResourceControl;
+  if LRoot <> nil then
+  begin
+    LRect := TRectangle.Create(LRoot);
+    LRect.HitTest := False;
+    LRect.Locked := True;
+    LRect.Stroke.Kind := TBrushKind.None;
+    LRect.Fill.Kind := TBrushKind.Solid;
+    LRect.Fill.Color := FPalette.Selected;
+    LRect.Align := TAlignLayout.Contents;
+    LRect.Visible := LItem.IsSelected;
+    LRect.Parent := LRoot;
+    LRect.SendToBack;
+    TCWSHelpStyledTreeItem(LItem).SelRect := LRect;
+  end;
+  LObject := LItem.FindStyleResource('button');
+  if LObject <> nil then
+    ColorPaths(LObject);
+end;
+
+procedure TCWSHelpContainer.ApplyChrome;
+var
+  LRow: TCWSHelpResultItem;
+  LItem: TTreeViewItem;
+
+  procedure SetBar(ARect: TRectangle; AColor: TAlphaColor; ABorder: Boolean);
+  begin
+    ARect.Fill.Kind := TBrushKind.Solid;
+    ARect.Fill.Color := AColor;
+    ARect.Stroke.Kind := TBrushKind.None;
+    if ABorder then
+    begin
+      ARect.Stroke.Kind := TBrushKind.Solid;
+      ARect.Stroke.Color := FPalette.Border;
+      ARect.Stroke.Thickness := 1;
+      ARect.Sides := [TSide.Bottom];
+    end;
+  end;
+
+  procedure SetHost(ARect: TRectangle);
+  begin
+    ARect.Fill.Kind := TBrushKind.Solid;
+    ARect.Fill.Color := FPalette.InputBack;
+    ARect.Stroke.Kind := TBrushKind.Solid;
+    ARect.Stroke.Color := FPalette.Border;
+    ARect.Stroke.Thickness := 1;
+    ARect.Sides := AllSides;
+  end;
+
+  procedure SetLabel(ALabel: TLabel; AColor: TAlphaColor);
+  begin
+    ALabel.StyledSettings := ALabel.StyledSettings - [TStyledSetting.FontColor];
+    ALabel.TextSettings.FontColor := AColor;
+  end;
+
+begin
+  FDark := ResolveDark;
+  if FDark then
+    FPalette := DarkPalette
+  else
+    FPalette := LightPalette;
+  SetBar(FToolbar, FPalette.Panel, False);
+  SetBar(FCrumbBar, FPalette.Panel, True);
+  SetBar(FLeftPanel, FPalette.Panel, False);
+  FLeftPanel.Stroke.Kind := TBrushKind.Solid;
+  FLeftPanel.Stroke.Color := FPalette.Border;
+  FLeftPanel.Sides := [TSide.Right];
+  FSplitter.Color := FPalette.Border;
+  SetHost(FFindHost);
+  SetHost(FSearchHost);
+  SetLabel(FCountLabel, FPalette.TextDim);
+  SetLabel(FCrumbLabel, FPalette.TextDim);
+  SetLabel(FResultsInfo, FPalette.TextDim);
+  FBackButton.Palette := FPalette;
+  FForwardButton.Palette := FPalette;
+  FHomeButton.Palette := FPalette;
+  FPrevButton.Palette := FPalette;
+  FNextButton.Palette := FPalette;
+  FTabContentsButton.Palette := FPalette;
+  FTabSearchButton.Palette := FPalette;
+  ApplyEditStyle(FFindEdit);
+  ApplyEditStyle(FSearchEdit);
+  FTree.NeedStyleLookup;
+  FTree.ApplyStyleLookup;
+  TreeApplyStyle(FTree);
+  for LItem in FTreeItems.Values do
+  begin
+    ApplyTreeItemColors(LItem);
+    LItem.NeedStyleLookup;
+    LItem.ApplyStyleLookup;
+  end;
+  for LRow in FResultRows do
+    LRow.Palette := FPalette;
+  Repaint;
+end;
+
+procedure TCWSHelpContainer.ViewerStyleSheetChanged(Sender: TObject);
+begin
+  if FChromeTheme = cctAuto then
+    ApplyChrome;
+end;
+
+{ ---- viewer event forwarding ---- }
+
+procedure TCWSHelpContainer.ViewerDocumentChanged(Sender: TObject);
+begin
+  UpdateCount;
+end;
+
+procedure TCWSHelpContainer.ViewerLinkClick(Sender: TObject; const Target: TCWSHelpLinkTarget;
+  var Handled: Boolean);
+begin
+  if Assigned(FOnLinkClick) then
+    FOnLinkClick(Self, Target, Handled);
+end;
+
+procedure TCWSHelpContainer.ViewerTopicLink(Sender: TObject; const Topic, Anchor: string);
+var
+  LHandled: Boolean;
+begin
+  LHandled := False;
+  if Assigned(FOnTopicLink) then
+    FOnTopicLink(Self, Topic, Anchor, LHandled);
+  if not LHandled then
+    NavigateTo(Topic, Anchor);
+end;
+
+procedure TCWSHelpContainer.ViewerAppLink(Sender: TObject; const Action: string;
+  Params: TStrings);
+begin
+  if Assigned(FOnAppLink) then
+    FOnAppLink(Self, Action, Params);
+end;
+
+procedure TCWSHelpContainer.ViewerResolveImage(Sender: TObject; const ASource: string;
+  ABitmap: TBitmap; var AHandled: Boolean);
+begin
+  if Assigned(FOnResolveImage) then
+    FOnResolveImage(Self, ASource, ABitmap, AHandled);
+end;
+
+end.

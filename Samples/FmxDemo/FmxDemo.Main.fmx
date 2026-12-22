@@ -1,0 +1,152 @@
+object MainForm: TMainForm
+  Left = 0
+  Top = 0
+  Caption = 'CWSHelp FMX demo'
+  ClientHeight = 680
+  ClientWidth = 1000
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
+  DesignerMasterStyle = 0
+  object TopBar: TToolBar
+    Align = Top
+    Size.Width = 1000.000000000000000000
+    Size.Height = 36.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 0
+    object DarkCheck: TCheckBox
+      Align = Left
+      Margins.Left = 8.000000000000000000
+      Position.X = 8.000000000000000000
+      Size.Width = 70.000000000000000000
+      Size.Height = 36.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 0
+      Text = 'Dark'
+      OnChange = DarkCheckChange
+    end
+    object WrapCheck: TCheckBox
+      Align = Left
+      Position.X = 78.000000000000000000
+      Size.Width = 100.000000000000000000
+      Size.Height = 36.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 1
+      Text = 'Wrap code'
+      OnChange = WrapCheckChange
+    end
+    object HighlightCheck: TCheckBox
+      Align = Left
+      IsChecked = True
+      Position.X = 178.000000000000000000
+      Size.Width = 130.000000000000000000
+      Size.Height = 36.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 2
+      Text = 'Highlight code'
+      OnChange = HighlightCheckChange
+    end
+    object ZipCheck: TCheckBox
+      Align = Left
+      Position.X = 308.000000000000000000
+      Size.Width = 130.000000000000000000
+      Size.Height = 36.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 3
+      Text = 'HelpPack.zip'
+      OnChange = ZipCheckChange
+    end
+    object ZoomLabel: TLabel
+      Align = Client
+      Size.Width = 552.000000000000000000
+      Size.Height = 36.000000000000000000
+      Size.PlatformDefault = False
+      TextSettings.HorzAlign = Trailing
+      Text = 'Ctrl+wheel = zoom'
+      TabOrder = 4
+    end
+  end
+  object F1Bar: TToolBar
+    Align = Top
+    Position.Y = 36.000000000000000000
+    Size.Width = 1000.000000000000000000
+    Size.Height = 40.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 1
+    object F1Label: TLabel
+      Align = Left
+      Margins.Left = 8.000000000000000000
+      Margins.Right = 8.000000000000000000
+      Position.X = 8.000000000000000000
+      Size.Width = 250.000000000000000000
+      Size.Height = 40.000000000000000000
+      Size.PlatformDefault = False
+      Text = 'Focus a control and press F1:'
+      TabOrder = 0
+    end
+    object Ctx100Button: TButton
+      Align = Left
+      HelpContext = 100
+      Margins.Top = 6.000000000000000000
+      Margins.Bottom = 6.000000000000000000
+      Position.X = 274.000000000000000000
+      Size.Width = 130.000000000000000000
+      Size.Height = 28.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 1
+      Text = 'Context 100'
+    end
+    object Ctx200Edit: TEdit
+      Touch.InteractiveGestures = [LongTap, DoubleTap]
+      Align = Left
+      TabOrder = 2
+      Text = 'Context 200 (edit)'
+      HelpContext = 200
+      Margins.Left = 6.000000000000000000
+      Margins.Top = 6.000000000000000000
+      Margins.Bottom = 6.000000000000000000
+      Position.X = 410.000000000000000000
+      Size.Width = 150.000000000000000000
+      Size.Height = 28.000000000000000000
+      Size.PlatformDefault = False
+    end
+    object Ctx300Check: TCheckBox
+      Align = Left
+      HelpContext = 300
+      Margins.Left = 6.000000000000000000
+      Position.X = 566.000000000000000000
+      Size.Width = 130.000000000000000000
+      Size.Height = 40.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 3
+      Text = 'Context 300'
+    end
+    object KeywordButton: TButton
+      Align = Left
+      HelpKeyword = 'tables'
+      HelpType = htKeyword
+      Margins.Left = 6.000000000000000000
+      Margins.Top = 6.000000000000000000
+      Margins.Bottom = 6.000000000000000000
+      Position.X = 702.000000000000000000
+      Size.Width = 130.000000000000000000
+      Size.Height = 28.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 4
+      Text = 'Keyword "tables"'
+    end
+  end
+  object Help: TCWSHelpContainer
+    Align = Client
+    Size.Width = 1000.000000000000000000
+    Size.Height = 604.000000000000000000
+    Size.PlatformDefault = False
+  end
+  object HelpManager: TCWSHelpManager
+    FormCaption = 'CWSHelp demo - F1 help'
+    Active = True
+    Left = 40
+    Top = 8
+  end
+end

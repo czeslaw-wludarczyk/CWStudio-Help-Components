@@ -1,0 +1,729 @@
+# CWSHelp
+
+CWSHelp is a native help and manual viewer for Delphi applications. It works in **VCL and FMX**
+on Windows, macOS and Linux. You write the content in Markdown with a few extensions. The library
+parses it into a document tree, lays it out with its own engine and draws it through an abstract
+canvas. It does not use Skia, a browser or any third-party library.
+
+The repository contains the framework-independent **Core** (Markdown parser, layout engine,
+styles; Phase 1), the VCL and FMX viewers (Phase 2) and the services of Phase 3: content
+sources (folder, zip, resource), help projects with a table of contents (`help.json`), full-text
+search, F1 / `System.HelpIntfs` integration, syntax highlighting of code blocks, ready-made
+container controls (toolbar, contents tree, search), help-window managers, design-time packages
+and demo applications for both frameworks.
+
+**Status: Phases 1-3 are done.**
+
+| Phase | Scope | State |
+|---|---|---|
+| 1 | Core: Markdown parser, layout engine, styles, abstract canvas | done |
+| 2 | VCL and FMX viewer controls (`TCWSHelpViewer`) | done |
+| 3 | Content sources, `help.json` project, search, F1 integration, highlighting, containers, managers, packages, demos | done |
+
+## Project layout
+
+```
+Source\Core      framework independent engine (RTL only)          CWS.Help.Core.*
+Source\Vcl       VCL adapter: canvas, viewer, container, help form/manager, Reg
+Source\Fmx       FMX adapter: canvas, viewer, container, help form/manager, platform, Reg
+Packages         CWSHelpCore / CWSHelpVcl / CWSHelpFmx (runtime), dclCWSHelpVcl / dclCWSHelpFmx (design-time)
+Tests            console test runner for the Core (CWSHelpCoreTests.dpr, no DUnitX)
+Samples          Content\ (sample help project), HelpPack.zip (generated), VclDemo\, FmxDemo\
+build*.bat       build scripts; output goes to build\<platform>
+```
+
+## Architecture
+
+```
+ Markdown text
+      │  TCWSHelpMarkdownParser (block parser + inline parser)
+      ▼
+ TCWSHelpDocument (AST, parent owns children)
+      │  TCWSHelpLayout.Build(Document, StyleSheet, Canvas, Width)
+      ▼
+ Display list: runs, lines, decorations, bands, links, anchors, plain text
+      │  Paint / HitTest / selection / FindText / GetAnchorY
+      ▼
+ ICWSHelpCanvas  ◄── implemented by the VCL / FMX adapters
+```
+
+The Core units use only the RTL (`System.*`). They never use `Vcl.*` or `FMX.*`.
+
+| Unit | Purpose |
+|---|---|
+| `CWS.Help.Core.Types` | `TCWSHelpFont` (family, size in pt, styles, `TAlphaColor`), `TCWSHelpTextMetrics`, `TCWSHelpTokenKind`, colour helpers |
+| `CWS.Help.Core.Document` | AST nodes (`TCWSHelpDocument`, `TCWSHelpHeading`, ... `TCWSHelpLink`, `TCWSHelpImage`), `TCWSHelpLinkTarget` URL classification, `Walk`, `PlainText`, `Dump` |
+| `CWS.Help.Core.InlineParser` | Inline Markdown: emphasis (CommonMark delimiter algorithm), code spans, links/images, references, autolinks, entities, breaks |
+| `CWS.Help.Core.Parser` | Block Markdown (CommonMark open-block algorithm), tables, callouts, heading ids, `TCWSHelpMarkdownParser` |
+| `CWS.Help.Core.Style` | `TCWSHelpElementStyle`, `TCWSHelpStyleSheet` (Light/Dark presets, JSON, `OnChange`) |
+| `CWS.Help.Core.Canvas` | `ICWSHelpCanvas`, `ICWSHelpImage`, `ICWSHelpImageProvider`, `TCWSHelpImageResolverProvider` |
+| `CWS.Help.Core.Layout.Types` | Display-list records and `TCWSHelpLayoutData`, caching `TCWSHelpTextMeasurer` |
+| `CWS.Help.Core.InlineLayout` | Line breaking, baseline alignment, preformatted (code) layout with styled spans |
+| `CWS.Help.Core.Layout` | `TCWSHelpLayout`: block layout, painting, hit testing, anchors, selection and search |
+| `CWS.Help.Core.Highlight` | Syntax highlighting: tokenizer registry `TCWSHelpHighlighters`, Pascal, SQL, JSON, XML/HTML, INI tokenizers |
+| `CWS.Help.Core.Content` | Content sources: `TCWSHelpContentSource`, `TCWSHelpFolderSource`, `TCWSHelpZipSource`, `TCWSHelpResourceSource` |
+| `CWS.Help.Core.Project` | `TCWSHelpProject` / `TCWSHelpTopic`: table of contents from `help.json`, lookups, navigation, document cache |
+| `CWS.Help.Core.Search` | `TCWSHelpSearchIndex`: full-text search with ranking, prefix matching, diacritics folding, snippets |
+| `CWS.Help.Core.HelpSystem` | `TCWSHelpSystemViewer`: `System.HelpIntfs` viewer (F1, `HelpContext`, `HelpKeyword`) |
+
+```
+ ContentSource (folder | zip | resource)
+      │  ReadText / OpenStream
+      ▼
+ TCWSHelpProject (help.json -> topic tree) ──► TCWSHelpSearchIndex (lazy, full text)
+      │  GetDocument(Topic)                 ◄── TCWSHelpSystemViewer (HelpContext / keyword / topic#anchor)
+      ▼
+ TCWSHelpDocument ─► TCWSHelpLayout ─► ICWSHelpCanvas
+```
+
+Coordinates are logical pixels (1/96 inch) stored as `Single`. Font sizes are points. Each adapter
+maps logical pixels to device pixels (`ICWSHelpCanvas.Scale`).
+
+### Using the engine (adapter view)
+
+```pascal
+Doc := TCWSHelpMarkdownParser.ParseText(MarkdownText);   // caller owns Doc
+Layout := TCWSHelpLayout.Create;
+Layout.ImageProvider := MyImageProvider;                  // optional
+Layout.Build(Doc, StyleSheet, Canvas, ClientWidth);        // Relayout(NewWidth) on resize
+// paint: canvas coordinates = document coordinates + offset
+Layout.Paint(Canvas, RectF(ScrollX, ScrollY, ScrollX + W, ScrollY + H), PointF(-ScrollX, -ScrollY));
+Hit := Layout.HitTest(DocPoint);       // hhkLink -> Hit.Link.Kind / Topic / Anchor / Action ...
+if Layout.GetAnchorY('install', Y) then ScrollTo(Y);
+Layout.SetSelection(Layout.TextPosAtPoint(P1), Layout.TextPosAtPoint(P2));
+Clipboard := Layout.SelectedText;
+Layout.Highlights := Layout.FindText('database', [hfoWholeWord]);
+```
+
+The layout does not paint the page background. Adapters fill it with
+`StyleSheet.Body.BackColor`.
+
+## Markdown dialect
+
+The dialect follows CommonMark and GFM in a pragmatic way. It is close to the spec but not
+100% conformant.
+
+* ATX (`# H1` … `###### H6`) and setext (`===` / `---`) headings
+* Paragraphs. Hard breaks come from two trailing spaces, a trailing `\` or `<br>`.
+* `*em*`, `_em_`, `**strong**`, `__strong__`, `~~strike~~`, `` `code` ``, backslash escapes, and
+  entities (`&amp;`, `&copy;`, `&#65;`, `&#x42;` …)
+* Fenced code (```` ``` ```` and `~~~`, with an info string) and indented code
+* Block quotes (nested, with lazy continuation)
+* Ordered and bullet lists, nested, tight or loose, and GFM task items `- [ ]` / `- [x]`
+* Thematic breaks (`---`, `***`, `___`)
+* Inline links and images with titles, reference links (`[x][ref]`, `[ref][]`, `[ref]`) and
+  definitions
+* Autolinks `<https://…>` and `<mail@host>`, plus bare `http(s)://` URLs
+* GFM tables with column alignment (`:--`, `:-:`, `--:`) and escaped `\|`
+* Other inline HTML is shown as literal text.
+
+### Extensions
+
+```markdown
+## Installation {#install}          explicit heading id
+## Installation                     automatic id: "installation-1" (unique per document)
+
+> [!NOTE]                           callouts: NOTE, TIP, IMPORTANT, WARNING, CAUTION
+> Text of the note.
+
+> [!WARNING] Custom title           optional title after the marker
+> Body text.
+
+![Main window](img/main.png){width=480}           image size (px); one value keeps the aspect ratio
+![Icon](img/icon.png){width=16 height=16}
+```
+
+Link targets are classified by `TCWSHelpLinkTarget.Parse`:
+
+| URL | Kind | Fields |
+|---|---|---|
+| `topic:install#requirements` (also `topic://…`) | `hlkInternalTopic` | `Topic`, `Anchor` |
+| `#requirements` | `hlkAnchor` | `Anchor` |
+| `http://…`, `https://…`, `mailto:…` | `hlkExternal` | `Url` |
+| `app:options?page=general` (also `app://…`) | `hlkApp` | `Action`, `Params` |
+| anything else (relative paths, other schemes) | `hlkOther` | `Url` |
+
+See `Samples/Content/example.md` for a document that uses every feature.
+
+## Styling
+
+`TCWSHelpStyleSheet` holds one `TCWSHelpElementStyle` for each element:
+
+* Body, H1 to H6, Paragraph
+* Link, LinkHover, InlineCode, CodeBlock, BlockQuote
+* CalloutNote, CalloutTip, CalloutImportant, CalloutWarning, CalloutCaution
+* Table, TableHeader, TableCell, ListMarker, Image, ThematicBreak
+* Selection, SearchHighlight
+* CodeKeyword, CodeIdentifier, CodeString, CodeNumber, CodeComment, CodeOperator,
+  CodeDirective, CodeTag, CodeAttribute, CodeType (syntax highlighting tokens,
+  `TokenStyle(Kind)`)
+
+It also has `ListIndent` and `ListItemSpacing`.
+
+Each style can set these properties:
+
+* font family, size, size scale and styles
+* colour and background colour
+* border colour, width and sides
+* corner radius
+* margin and padding
+* line height
+
+An empty or zero value, or a transparent colour, means "inherit". The style sheet comes with
+the presets `hspLight` and `hspDark`. You can save it as JSON with `SaveToJSON` and load it with
+`LoadFromJSON`. A partial JSON document changes only the keys it contains.
+
+```json
+{ "H1": { "FontSize": 24, "Color": "#FF0B5394" }, "CalloutTip": { "BackColor": "#FFE8F5E9" },
+  "CodeKeyword": { "Color": "#FF0000FF", "FontStyles": ["Bold"] } }
+```
+
+## Content sources
+
+`CWS.Help.Core.Content` abstracts where the topic files and images come from. Paths are relative,
+use `/` (a `\` is accepted too), `.` and `..` are resolved and can never leave the root, and every
+lookup is case-insensitive (also on case-sensitive file systems).
+
+| Class | Content |
+|---|---|
+| `TCWSHelpFolderSource.Create(Dir)` | a directory on disk (including sub folders) |
+| `TCWSHelpZipSource.Create(FileName)` / `.Create(Stream, OwnsStream)` | a zip archive (`System.Zip`) |
+| `TCWSHelpResourceSource.Create('HELP' [, HInstance])` | a zip linked into the executable as `RCDATA` |
+
+```pascal
+Text := Source.ReadText('install.md');            // UTF-8 (BOM respected)
+Stream := Source.OpenStream('img/logo.png');      // caller frees; TryOpenStream returns False if missing
+Files := Source.ListFiles('.md');                  // sorted relative paths
+Path := TCWSHelpContentSource.ResolvePath('guide/setup.md', '../img/a.png');   // 'img/a.png'
+```
+
+To embed a help pack: create `HelpPack.zip` (`build.bat` builds `Samples\HelpPack.zip` from
+`Samples\Content`), add `HELP RCDATA "HelpPack.zip"` to a `.rc` file, link it with `{$R}` and open
+it with `TCWSHelpResourceSource.Create('HELP')`.
+
+## Help project (`help.json`)
+
+`TCWSHelpProject` reads `help.json` (or `toc.json`) from the root of a content source and builds
+the table of contents. Without a project file all `*.md` files form a flat list (`index.md` or
+`README.md` first; title = first H1, else the file name; id = path without `.md`).
+
+```json
+{
+  "title": "My Application Manual",
+  "home": "index",
+  "topics": [
+    { "id": "index", "file": "index.md", "title": "Welcome",
+      "contexts": [100], "keywords": ["intro", "start"],
+      "children": [
+        { "id": "install", "contexts": [200, 201], "keywords": ["setup"] },
+        { "file": "guide/options.md" }
+      ] },
+    { "id": "reference", "title": "Reference",
+      "children": [ { "id": "api", "file": "reference/api.md" } ] }
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `title` | Project title (default: title of the home topic) |
+| `home` | Id of the start page (default: first topic with content) |
+| `topics[].id` | Unique id used by `topic:id` links, `ShowTopicHelp` and the API (case-insensitive). Default: `file` without `.md` |
+| `topics[].file` | Markdown file. Default: `<id>.md` if it exists; otherwise the topic is a grouping node without content |
+| `topics[].title` | Text in the TOC. Default: first H1 of the file, else the id |
+| `topics[].contexts` | Help context numbers (integers or numeric strings) for F1 / `HelpContext` |
+| `topics[].keywords` | Index keywords for `HelpKeyword` / the keyword index (case-insensitive) |
+| `topics[].children` | Nested topics |
+
+```pascal
+Project := TCWSHelpProject.CreateFromPath('C:\Help\MyApp.zip');   // or a folder; loads it
+Topic := Project.FindTopic('install');            // also 'install.md', 'topic:install#steps'
+Topic := Project.FindByContext(200);
+Topics := Project.FindByKeyword('setup');
+Project.ResolveTopicRef('install#steps', Topic, Anchor);
+Doc := Project.GetDocument(Topic);                 // cached, owned by the project
+Next := Project.NextTopic(Topic);                  // reading order, skips grouping nodes
+Crumbs := Project.Breadcrumbs(Topic);
+Stream := Project.OpenResource(Topic, 'img/shot.png');   // image src relative to the topic file
+```
+
+Documents returned by `GetDocument` belong to the project. With `CacheSize = 0` (default) they live
+until `ClearCache`, `Load` or `Free`; with `CacheSize > 0` the least recently used ones are freed.
+`ParseTopic` returns a document owned by the caller.
+
+## Full-text search
+
+```pascal
+Index := TCWSHelpSearchIndex.Create(Project);     // built lazily on the first Search
+Results := Index.Search('instal datab');          // AND; the last word also matches as a prefix
+for R in Results do
+  // R.Topic, R.Score, R.Anchor (nearest heading id), R.Heading, R.Snippet, R.Matches[] (ranges in Snippet)
+```
+
+* Words are runs of Unicode letters, digits and `_`. Matching ignores case and diacritics
+  (`CWSHelpFoldText`: Latin-1 and Latin Extended-A, so `zolw` finds `żółw`, `Lodz` finds `Łódź`).
+* Weights: topic title 10, H1 5, H2 3, H3–H6 2, body 1; score = Σ ln(1 + weight) · idf;
+  prefix-only matches count 70 %. Code blocks are indexed as body text.
+* The index rebuilds itself when the project is reloaded (`Project.Generation`); call
+  `Invalidate` when topic files changed without a reload.
+
+## F1 and the help system
+
+`TCWSHelpSystemViewer` (unit `CWS.Help.Core.HelpSystem`) is a `System.HelpIntfs` viewer
+(`ICustomHelpViewer`, `IExtendedHelpViewer`, `IExtendedHelpViewer2`):
+
+| Request | Mapped to |
+|---|---|
+| `ShowContextHelp(Ctx)` / `Application.HelpContext` / F1 on a control with `HelpContext` | topic whose `contexts` contain `Ctx` |
+| `ShowHelp(Keyword)` / `Application.HelpKeyword` | topics with the keyword (`OnSelectTopic` chooses), else a topic reference |
+| `ShowTopicHelp(Ref)` / `Application.HelpJump` | `id`, `id#anchor`, `topic:id#anchor` |
+| `ShowTableOfContents` | `OnShowTableOfContents` (default: home topic) |
+| `ShowSearch` / `ShowIndex` (`IHelpSystem3`) | `OnShowSearch` / `OnShowIndex` |
+
+```pascal
+CWSHelpRegisterViewer(Project,
+  procedure(ATopic: TCWSHelpTopic; const AAnchor: string)
+  begin
+    HelpForm.ShowTopic(ATopic, AAnchor);
+  end);
+...
+CWSHelpUnregisterViewer;      // optional: also done in the unit's finalization
+```
+
+VCL routes `Application.HelpContext`, `HelpKeyword`, `HelpJump` and F1 through `System.HelpIntfs`
+automatically. FMX has no help-system support, so the FMX layer calls `CWSHelpShowContext`,
+`CWSHelpShowKeyword`, `CWSHelpShowTopic` or `CWSHelpShowTableOfContents` (they return False
+instead of raising). The project is not owned by the viewer: unregister (or set `Project := nil`)
+before freeing it.
+
+## Syntax highlighting
+
+Fenced code blocks are coloured when the first word of the info string names a registered
+language (`TCWSHelpLayout.HighlightCode`, default True). `{.pascal}` and `language-pascal` work too.
+
+| Tokenizer | Aliases |
+|---|---|
+| `TCWSHelpPascalTokenizer` | pascal, delphi, pas, objectpascal, dpr, freepascal, fpc |
+| `TCWSHelpSqlTokenizer` | sql, mysql, tsql, pgsql, postgresql, postgres, sqlite, plsql, firebird, interbase |
+| `TCWSHelpJsonTokenizer` | json, jsonc, json5 |
+| `TCWSHelpXmlTokenizer` | xml, html, htm, xhtml, svg, xaml, xsd, xsl, xslt, plist, dproj, groupproj |
+| `TCWSHelpIniTokenizer` | ini, cfg, conf, properties, toml, reg |
+
+Other languages are shown without colours. Token kinds (`TCWSHelpTokenKind`): Keyword,
+Identifier, String, Number, Comment, Operator, Directive, Tag, Attribute, Type. Each kind has a
+style (`CodeKeyword` … `CodeType`) whose colour, background and font styles are applied on top of
+the `CodeBlock` font; both presets use palettes with at least 4.5:1 contrast. Add a language by
+deriving from `TCWSHelpCodeTokenizer` (override `Scan`, call `AddToken`) and calling
+`TCWSHelpHighlighters.RegisterTokenizer(['mylang'], TMyTokenizer)`.
+
+## Quick start
+
+The VCL and FMX layers use the same class names (`TCWSHelpViewer`, `TCWSHelpContainer`,
+`TCWSHelpManager`, `TCWSHelpForm`) in different units, so do not use both layers in one unit.
+Add the unit folders `Source\Core` and `Source\Vcl` (or `Source\Fmx`) to the search path, or
+install the packages (see [Building](#building)).
+
+### VCL
+
+Units: `CWS.Help.Vcl.Viewer`, `CWS.Help.Vcl.Container`, `CWS.Help.Vcl.HelpForm`
+(`CWS.Help.Vcl.Canvas` for `TCWSHelpRenderMode`).
+
+**F1 help window.** Drop a `TCWSHelpManager` on the main form (palette page "CWS Help"), then:
+
+1. set `ContentPath` (a folder or a `.zip` with `help.json` / `*.md` files) or `ResourceName`
+   (an `RCDATA` zip, see [Packaging help](#packaging-help)); `ResourceName` wins over `ContentPath`,
+2. set `Active := True`,
+3. set `HelpContext` (or `HelpKeyword`) on forms and controls. The numbers come from the
+   `contexts` of the topics in `help.json`,
+4. press F1. The shared `TCWSHelpForm` opens at the matching topic.
+
+```pascal
+uses CWS.Help.Vcl.HelpForm;
+
+procedure TMainForm.FormCreate(Sender: TObject);
+begin
+  HelpManager.ContentPath := ExtractFilePath(ParamStr(0)) + 'Help';   // or ResourceName := 'HELPPACK'
+  HelpManager.StyleSheet := hfsFollowVclStyle;                         // hfsLight | hfsDark | hfsFollowVclStyle
+  HelpManager.Active := True;
+  EditName.HelpContext := 200;
+end;
+
+HelpManager.ShowHelp;                     // home topic
+HelpManager.ShowTopic('install#steps');  // id, id#anchor, topic:id#anchor or a keyword
+HelpManager.ShowContext(200);
+HelpManager.ShowSearch('database');
+```
+
+**Embedded help.** Put a `TCWSHelpContainer` on a form (toolbar, contents tree, full-text search
+and the viewer):
+
+```pascal
+uses CWS.Help.Vcl.Container;
+
+Help := TCWSHelpContainer.Create(Self);
+Help.Parent := Self;
+Help.Align := alClient;
+Help.ContentPath := 'C:\Help\MyApp.zip';       // or ResourceName := 'HELPPACK'
+Help.OnAppLink := HelpAppLink;                 // app:action?name=value links
+Help.GoTopic('install', 'requirements');
+Help.Viewer.Zoom := 120;                       // the inner viewer is published
+```
+
+**Viewer only.** `TCWSHelpViewer` shows a single Markdown document (no project, no navigation):
+
+```pascal
+uses CWS.Help.Vcl.Viewer;
+
+Viewer.BaseDirectory := 'C:\Help';       // relative image paths
+Viewer.LoadFromFile('C:\Help\index.md'); // or Viewer.Markdown := '# Title', or Viewer.Lines.Text := ...
+Viewer.StyleSheet.LoadPreset(hspDark);
+if Viewer.FindText('license') > 0 then Viewer.FindNext;
+```
+
+### FMX
+
+Units: `CWS.Help.Fmx.Viewer`, `CWS.Help.Fmx.Container`, `CWS.Help.Fmx.HelpForm`.
+
+**F1 help window.** Same steps as in VCL with a `TCWSHelpManager` from `CWS.Help.Fmx.HelpForm`.
+FMX has no F1 routing of its own, so the manager chains its handler into the `OnKeyDown` of every
+form while `Active` is True (`HandleF1` switches it off).
+
+```pascal
+uses CWS.Help.Core.Style, CWS.Help.Fmx.HelpForm;
+
+HelpManager.ContentPath := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'HelpPack.zip');
+HelpManager.StylePreset := hspLight;     // hspLight | hspDark
+HelpManager.Active := True;
+EditName.HelpContext := 200;             // F1 walks up the parents to the first HelpContext/HelpKeyword
+
+HelpManager.ShowHelp;
+HelpManager.ShowTopic('install#steps');
+HelpManager.ShowContext(200);
+HelpManager.ShowHelpFor(Button1);        // what F1 does for a control
+```
+
+**Embedded help.**
+
+```pascal
+uses CWS.Help.Fmx.Container;
+
+Help := TCWSHelpContainer.Create(Self);
+Help.Parent := Self;
+Help.Align := TAlignLayout.Client;
+Help.ContentPath := 'C:\Help\MyApp.zip';       // or ResourceName := 'HELPPACK'
+Help.ChromeTheme := cctAuto;                    // cctAuto | cctLight | cctDark
+Help.NavigateTo('install', 'requirements');
+Help.Viewer.StyleSheet.LoadPreset(hspDark);     // chrome follows the style sheet (cctAuto)
+```
+
+**Viewer only.**
+
+```pascal
+uses CWS.Help.Fmx.Viewer;
+
+Viewer.BaseDirectory := 'C:\Help';
+Viewer.LoadFromFile('C:\Help\index.md');         // or Viewer.Markdown := '# Title'
+Viewer.FindText('license');
+```
+
+### Using your own project object
+
+A `TCWSHelpProject` can be shared by the manager, the container and your code. Such an
+**external** project is not owned by the controls: set `Project := nil` on every container
+and manager (or free them) **before** freeing the project.
+
+```pascal
+Project := TCWSHelpProject.CreateFromPath('C:\Help\MyApp.zip');
+HelpManager.Project := Project;      // F1 window
+Help.Project := Project;             // embedded container
+...
+Help.Project := nil;  HelpManager.Active := False;  HelpManager.Project := nil;
+Project.Free;
+```
+
+## VCL components
+
+Palette page **CWS Help**: `TCWSHelpViewer`, `TCWSHelpContainer`, `TCWSHelpManager`
+(`TCWSHelpForm` is created at run time).
+
+### TCWSHelpViewer (`CWS.Help.Vcl.Viewer`, `TCustomControl`)
+
+Paints through Direct2D/DirectWrite with an automatic fallback to GDI. It has native scroll bars,
+smooth wheel scrolling, keyboard navigation, selection, copy, zoom and search.
+
+| Member | Notes |
+|---|---|
+| `Lines: TStrings` | Markdown source (published, stored in the form) |
+| `Markdown: string` | same text as one string (public) |
+| `StyleSheet: TCWSHelpStyleSheet` | element styles; `StyleSheet.LoadPreset(hspLight / hspDark)` |
+| `BaseDirectory` | folder for relative image paths |
+| `RenderMode` (`hrmAuto`, `hrmDirect2D`, `hrmGDI`) | VCL only; `IsUsingGdi` tells what is in use |
+| `FollowVclStyle` | derives body colours and the light/dark preset from the active VCL style |
+| `Zoom` | 25..500 %, default 100; `ZoomIn`, `ZoomOut`, `ZoomReset` |
+| `WrapCodeBlocks`, `HighlightCode`, `SmoothScrolling`, `BorderStyle` | |
+| Events | `OnLinkClick(Target, var Handled)`, `OnTopicLink(Topic, Anchor)`, `OnAppLink(Action, Params)`, `OnResolveImage(Source, var FileName, var Stream)`, `OnDocumentChange` |
+| Loading | `LoadFromFile`, `LoadFromStream`, `Clear`, `LoadDocument(Doc, Project, Topic)` (not owned), `ShowTopic(Project, Topic, Anchor)`, `DetachProject(Project)` |
+| Navigation | `ScrollToAnchor`, `ScrollToTop`, `ScrollTo(X, Y)` (logical pixels) |
+| Search | `FindText(Text, Options)` returns the match count, `FindTextFromAnchor`, `FindNext`, `FindPrevious`, `ClearFind`, `MatchCount`, `CurrentMatch` |
+| Other | `SelectAll`, `ClearSelection`, `CopyToClipboard`, `SelectedText`, `InvalidateLayout`, `Document`, `Project`, `Topic`, `ContentWidth`, `ContentHeight` |
+
+### TCWSHelpContainer (`CWS.Help.Vcl.Container`, `TCustomPanel`)
+
+Toolbar (back, forward, home, previous/next topic, breadcrumbs, in-topic find with Ctrl+F / F3),
+left panel with the **Contents** tree and the **Search** tab, and the viewer. History keeps topic,
+anchor and scroll position.
+
+| Member | Notes |
+|---|---|
+| `ContentPath` (alias `ContentFolder`), `ResourceName`, `Project` | content; the first one set wins: `Project` (external), `ResourceName`, `ContentPath` |
+| `HomeTopic`, `ShowOutline`, `ShowToolbar`, `OutlineWidth` | |
+| `Viewer` | the inner `TCWSHelpViewer` (published sub-component) |
+| `GoTopic(Ref or Topic, Anchor)`, `GoHome`, `GoBack`, `GoForward`, `GoPreviousTopic`, `GoNextTopic`, `GoContext(Ctx)` | return False when the target does not exist |
+| `CanGoBack`, `CanGoForward`, `ClearHistory` | |
+| `FocusSearch`, `ShowSearchTab(Text)`, `ShowContentsTab`, `OpenSearchResult(Index)`, `SearchResultCount` | |
+| `Reload`, `RefreshProject` | after changing an external project |
+| Events | `OnLinkClick`, `OnAppLink`, `OnTopicChange(Sender, Topic)` |
+
+### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Vcl.HelpForm`)
+
+`TCWSHelpManager` (non-visual) loads the project and registers it with `System.HelpIntfs`.
+`Application.HelpContext`, `HelpKeyword`, `HelpJump` and F1 on controls are routed by the VCL
+itself (`TCustomForm` handles `WM_HELP` and calls `Application.HelpContext`), so no key hooking
+is needed. `TCWSHelpForm` is the non-modal window (singleton, bounds are remembered in memory)
+hosting a `TCWSHelpContainer` (`TCWSHelpForm.Instance.Container`).
+
+| Member | Notes |
+|---|---|
+| `ContentPath`, `ResourceName`, `Project` | `ResourceName` takes precedence over `ContentPath`; `Project` is external |
+| `FormCaption` | caption of the help window |
+| `StyleSheet: TCWSHelpFormStyle` | `hfsLight`, `hfsDark`, `hfsFollowVclStyle` (a preset enum, **not** a style sheet object) |
+| `Active` | loads the project and registers the viewer |
+| `ShowHelp`, `ShowTopic(Ref)`, `ShowContext(Ctx)`, `ShowSearch(Text)`, `HideHelp` | |
+
+## FMX components
+
+Palette page **CWS Help**: `TCWSHelpViewer`, `TCWSHelpContainer`, `TCWSHelpManager`
+(`TCWSHelpForm` is built in code, no `.fmx` file). Platform specific code (opening URLs) is isolated
+in `CWS.Help.Fmx.Platform` (`CWSHelpOpenUrl`: Windows, macOS, Linux via `xdg-open`).
+
+### TCWSHelpViewer (`CWS.Help.Fmx.Viewer`, `TControl`)
+
+A control with two `TScrollBar` children. Zoom uses a canvas matrix. There is a single
+renderer (no `RenderMode`).
+
+| Member | Notes |
+|---|---|
+| `Markdown: string` | Markdown source (published; there is no `Lines` property) |
+| `StyleSheet: TCWSHelpStyleSheet`, `BaseDirectory`, `WrapCodeBlocks`, `HighlightCode` | as in VCL |
+| `Zoom` | 25..400 %, default 100 (no `ZoomIn` / `ZoomOut` methods) |
+| Events | `OnLinkClick`, `OnTopicLink`, `OnAppLink`, `OnResolveImage(Source, Bitmap, var Handled)`, `OnDocumentChanged`, `OnStyleSheetChanged` |
+| Loading | `LoadFromFile`, `LoadFromStream`, `LoadDocument(Doc, Project, Topic)` (not owned), `UnloadDocument` (no `Clear`, no `ShowTopic`) |
+| Navigation | `ScrollToAnchor`, `ScrollToTop`, `ScrollTo(X, Y)` and `ScrollBy(DX, DY)` (screen pixels) |
+| Search | `FindText`, `FindNext`, `FindPrevious`, `ClearSearch` (no `FindTextFromAnchor`), `MatchCount`, `CurrentMatch` |
+| Other | `SelectAll`, `ClearSelection`, `CopyToClipboard`, `SelectedText`, `GetHeadings` (`TCWSHelpHeadingInfo` array), `InvalidateLayout`, `Document`, `Project`, `Topic`, `ContentWidthPx`, `ContentHeightPx` |
+
+### TCWSHelpContainer (`CWS.Help.Fmx.Container`, `TControl`)
+
+Same layout as in VCL (toolbar, breadcrumbs, contents tree, search tab, splitter, viewer), but the
+chrome is painted with its own palette (`ChromePalette`) and follows the viewer style sheet.
+
+| Member | Notes |
+|---|---|
+| `ContentPath` (alias `ContentFolder`), `ResourceName`, `Project` | as in VCL; `OwnsProject` tells who frees it |
+| `HomeTopic`, `ShowOutline` | (no `ShowToolbar` / `OutlineWidth`) |
+| `ChromeTheme` (`cctAuto`, `cctLight`, `cctDark`) | FMX only; `cctAuto` = dark when the style sheet background is dark |
+| `Viewer` | the inner `TCWSHelpViewer` |
+| `NavigateTo(Ref, Anchor)`, `NavigateToTopic(Topic, Anchor, Highlight)`, `NavigateToContext(Ctx)`, `NavigateToKeyword(Kw)` | the FMX counterpart of VCL `GoTopic` / `GoContext` |
+| `GoHome`, `GoBack`, `GoForward`, `GoPreviousTopic`, `GoNextTopic` (procedures), `CanGoBack`, `CanGoForward` | |
+| `ShowContents`, `ShowSearch(Text)`, `RefreshProject` | VCL: `ShowContentsTab`, `ShowSearchTab`, `RefreshProject` |
+| Events | `OnLinkClick`, `OnTopicLink(Topic, Anchor, var Handled)` (before the container navigates), `OnAppLink`, `OnResolveImage`, `OnTopicLoaded` |
+
+### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Fmx.HelpForm`)
+
+| Member | Notes |
+|---|---|
+| `ContentPath`, `ResourceName`, `Project`, `FormCaption`, `HomeTopic` | `Project` is external and overrides the other two |
+| `StylePreset: TCWSHelpStylePreset` | `hspLight`, `hspDark`; the window chrome follows it |
+| `Active` | registers the help-system viewer and hooks F1 (runtime only) |
+| `HandleF1` | open the help window on F1 (default True) |
+| `ShowHelp`, `ShowTopic(Ref)`, `ShowContext(Ctx)`, `ShowSearch(Text)`, `ShowHelpFor(Control)` | `ShowHelpFor` walks up the parent chain to the first `HelpContext` / `HelpKeyword`, else shows the home topic |
+| `HookForm(Form)`, `UnhookForm(Form)` | manual control of the F1 hook |
+
+F1 mechanism: forms of `Screen` are hooked when the manager becomes active and when they are
+shown or activated. The manager **chains** the form's previous `OnKeyDown` handler: that handler is
+called first and, if it consumes F1 (`Key = 0`), the manager does nothing. A handler assigned
+later is re-chained on activation, and removing the hook restores the previous one. Only plain F1
+(no Ctrl/Alt/Shift) is handled.
+
+### Differences between VCL and FMX
+
+| Topic | VCL | FMX |
+|---|---|---|
+| Open a topic in the container | `GoTopic`, `GoContext` | `NavigateTo`, `NavigateToTopic`, `NavigateToContext`, `NavigateToKeyword` |
+| Show Search / Contents tab | `ShowSearchTab`, `ShowContentsTab` | `ShowSearch`, `ShowContents` |
+| Markdown source in the viewer | `Lines` (published), `Markdown` (public) | `Markdown` (published) |
+| Look of the help window (manager) | `StyleSheet: TCWSHelpFormStyle` (`hfsLight/hfsDark/hfsFollowVclStyle`) | `StylePreset: TCWSHelpStylePreset` (`hspLight/hspDark`) |
+| Viewer style following the VCL style | `FollowVclStyle` | n/a |
+| Back end | `RenderMode`: Direct2D (DirectWrite) or GDI | one FMX canvas, no `RenderMode` |
+| Container chrome | native VCL controls (`TTreeView`, `TPageControl`, ...); `ShowToolbar`, `OutlineWidth` | own painted chrome, `ChromeTheme`, `ChromePalette` |
+| Zoom | 25..500, `ZoomIn/Out/Reset` | 25..400, property only |
+| Viewer event for a new document | `OnDocumentChange` | `OnDocumentChanged`, plus `OnStyleSheetChanged` |
+| Container event for a new topic | `OnTopicChange(Sender, Topic)` | `OnTopicLoaded(Sender)` |
+| Image event | `OnResolveImage(Source, var FileName, var Stream)` | `OnResolveImage(Source, Bitmap, var Handled)` |
+| Scroll units | `ScrollTo`: logical pixels | `ScrollTo` / `ScrollBy`: screen (zoomed) pixels |
+| F1 | `System.HelpIntfs`: `WM_HELP` -> `Application.HelpContext` (handled by the VCL) | manager hooks the forms' `OnKeyDown` (chained) |
+| Platforms | Windows | Windows, macOS (compiled); Linux (see limitations) |
+
+## Packaging help
+
+A help pack is a zip that contains `help.json`, the `.md` topics and the images, with the paths
+relative to the zip root. `build.bat` creates `Samples\HelpPack.zip` from `Samples\Content`
+with PowerShell. Do the same for your own content:
+
+```
+powershell -NoProfile -Command "Compress-Archive -Path 'Help\*' -DestinationPath 'HelpPack.zip' -Force"
+```
+
+Use `Help\*` (the contents of the folder), not the folder itself, so `help.json` sits at the root.
+
+To embed the pack in the executable, add a resource file, for example `HelpPack.rc`:
+
+```
+HELPPACK RCDATA "HelpPack.zip"
+```
+
+Compile it (`brcc32 HelpPack.rc`, or add the `.rc` file to the project in the IDE) and link it
+with `{$R 'HelpPack.res'}` in the `.dpr`. Then set `ResourceName := 'HELPPACK'` on the manager
+or the container (the name is `TCWSHelpResourceSource.Create('HELPPACK')` underneath). The
+resource is searched in the main module (`HInstance`); `ContentPath` may point to a folder or a
+`.zip` on disk instead.
+
+## Building
+
+You need Delphi 13 (Studio 37.0); the scripts call
+`C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat`. Run them from the repository root.
+
+| Script | What it does | Output |
+|---|---|---|
+| `build_all.bat` | runs `build.bat`, `build_vcl.bat` and `build_fmx.bat` in turn, stops at the first failure | |
+| `build.bat` | Core package + tests (details below) | `build\Win32`, `build\Win64`, `build\Linux64`, `build\OSXARM64` |
+| `build_vcl.bat` | `CWSHelpCore`, `CWSHelpVcl`, `dclCWSHelpVcl` packages and `VclDemo` for Win32 and Win64 | `build\Win32`, `build\Win64` (packages in `pkg`) |
+| `build_fmx.bat` | `CWSHelpCore`, `CWSHelpFmx` packages and `FmxDemo` for Win32 and Win64, `dclCWSHelpFmx` (Win32), FMX units for Linux64 and macOS ARM64 (compile only) | `build\Fmx\<platform>` |
+
+All scripts compile with warnings and hints enabled (`-W+ -H+`).
+
+### Installing the design-time packages in the IDE
+
+1. Make the runtime packages findable: add `build\Win32\pkg` (VCL) and/or `build\Fmx\Win32\pkg`
+   (FMX) to **Tools > Options > Language > Delphi > Library > Library path** and to the
+   Win32 **BPL output** / `PATH` (for example copy `CWSHelpCore*.bpl` and `CWSHelpVcl*.bpl` /
+   `CWSHelpFmx*.bpl` to the IDE's BPL folder). The IDE loads the design-time package, which needs
+   `CWSHelpCore` and `CWSHelpVcl` / `CWSHelpFmx` at design time. Add `Source\Core` and
+   `Source\Vcl` / `Source\Fmx` to the library path too if projects should compile against the
+   sources.
+2. **Component > Install Packages > Add** `dclCWSHelpVcl` (VCL) or `dclCWSHelpFmx` (FMX) from the same output folder.
+   The components appear on the palette page **CWS Help**.
+
+The runtime packages `CWSHelpCore` (requires `rtl`), `CWSHelpVcl` (`rtl`, `vcl`) and `CWSHelpFmx`
+(`rtl`, `fmx`) have the `$LIBSUFFIX AUTO` suffix, so they match the IDE version. Applications
+can link the units statically (add the source folders to the search path) or use run-time packages.
+
+### Core build and tests (`build.bat`)
+
+You need Delphi 13 (Studio 37.0). Run this from the repository root:
+
+```
+build.bat
+```
+
+This command:
+
+1. compiles the runtime package `Packages\CWSHelpCore.dpk` (it requires only `rtl`) for Win32
+   and Win64,
+2. compiles all Core units with `dcclinux64` and `dccosxarm64` (units only, no linking),
+3. packs `Samples\Content` into `Samples\HelpPack.zip` (PowerShell `Compress-Archive`; used by the
+   zip source tests),
+4. compiles the console test runner `Tests\CWSHelpCoreTests.dpr` for Win32 and Win64,
+5. runs the test runner on both platforms.
+
+Everything is compiled with warnings and hints enabled (`-W+ -H+`). All output goes to
+`build\<platform>`. The test runner is self-contained and does not need DUnitX. It runs every test
+twice: the second pass counts heap blocks to find leaks in each test.
+`ReportMemoryLeaksOnShutdown` is also enabled. Pass a filter to run a subset of the tests, for
+example `build\Win32\CWSHelpCoreTests.exe Search.`. The exit code is the number of failed tests.
+
+## Demos
+
+Build with `build_vcl.bat` / `build_fmx.bat` (or `build_all.bat`), then run:
+
+* `build\Win32\VclDemo.exe` and `build\Win64\VclDemo.exe` (VCL)
+* `build\Fmx\Win32\FmxDemo.exe` and `build\Fmx\Win64\FmxDemo.exe` (FMX)
+
+Both demos walk up from the executable folder to find `Samples\Content` (and `HelpPack.zip`
+for the zip mode), show an embedded `TCWSHelpContainer`, and have a `TCWSHelpManager` so that F1
+on the sample controls (they have `HelpContext` set) opens the help window. The check boxes
+switch dark mode, code wrapping, highlighting, outline, the zip source and (VCL) the render
+mode and zoom. Debug builds report memory leaks on exit.
+
+**VclDemo switches** (`-name` or `-name=value`):
+
+| Switch | Effect |
+|---|---|
+| `-dark` | dark style sheet |
+| `-zip` | load `Samples\HelpPack.zip` instead of the folder |
+| `-gdi` | force the GDI render mode |
+| `-topic=id` | open a topic |
+| `-find=text` | find text in the current topic |
+| `-scroll=N` | scroll to `N` logical pixels |
+| `-zoom=N` | zoom in percent |
+| `-search=text`, `-open=N` | run a search on the Search tab, open result `N` |
+| `-helpsearch=text` | open the help window on the Search tab |
+| `-appctx=N` | call `Application.HelpContext(N)` |
+| `-f1=N` | focus the control with `HelpContext = N` and press F1 |
+| `-quit=ms` | close the demo after a delay (for automated runs) |
+
+**FmxDemo switches** are written **without** a leading dash (`name` or `name=value`):
+
+| Switch | Effect |
+|---|---|
+| `dark` | dark style sheet and help window |
+| `zip` | load `HelpPack.zip` |
+| `topic=id` | open a topic |
+| `search=text` | open the Search tab with a query |
+| `f1=ControlName` | focus the component with that name and press F1 (Windows) |
+| `autoclose=ms` | close the demo after a delay |
+
+## Known limitations / TODO
+
+* **VCL**: scroll bars are not skinned when a custom VCL style is active (native bars are used).
+* **VCL**: the GDI render mode has no anti-aliased rounded shapes (rounded corners, borders).
+* **FMX**: scroll bars stay light in a dark chrome.
+* **FMX / Linux**: the Linux FMX units are not compiled because FMXLinux is not installed
+  (`build_fmx.bat` compiles only `CWS.Help.Fmx.Platform` for Linux64 then); macOS ARM64 is compiled.
+* **FMX**: the text baseline ascent is approximated on non-Windows platforms.
+* An **external** `Project` must be set to `nil` on the containers and managers before it is freed.
+* The `ResourceName` content source has not been tested at run time (the `TCWSHelpResourceSource`
+  itself is covered by the Core tests).
+* The design-time packages (`dclCWSHelpVcl`, `dclCWSHelpFmx`) compile but have not been tested
+  installed in the IDE.
+
+* Parsing is pragmatic CommonMark: there are no HTML blocks, link reference definitions cannot
+  interrupt a paragraph, and the rare edge cases of list item indentation (empty list items
+  followed by blank lines) are simplified.
+* Wide code blocks increase the document's `ContentWidth`, so the whole page scrolls
+  horizontally instead of only the block. `WrapCodeBlocks` wraps code by characters (the wrap
+  position is measured with the plain code font, also for bold tokens).
+* Highlighting is lexical (no parsing): e.g. Pascal directives such as `read`/`write`/`name`
+  are not keywords, and Delphi types are recognised by a word list and the `TFoo` / `IFoo` /
+  `EFoo` naming convention.
+* Search folding covers Latin-1 and Latin Extended-A (Polish, Czech, German, French, ...);
+  other scripts are only lower-cased. There is no stemming, phrase search or persisted index.
+* `TCWSHelpResourceSource` relies on `TResourceStream`; on macOS / Linux the resource must be
+  linked the way the RTL supports for that platform.
+* Images can be sized in pixels only (no `%`). Images are loaded synchronously through
+  `ICWSHelpImageProvider` and cached by their source.
+* The LinkHover style is applied only at paint time (colour and decoration), so it must not
+  change the font metrics.
+* There is no bidirectional or right-to-left text and no complex script shaping beyond what the
+  adapter's text API does. Line breaks happen only at spaces, and over-long words are broken by
+  character.

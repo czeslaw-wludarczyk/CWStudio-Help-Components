@@ -1,0 +1,14 @@
+/build/
+__history/
+__recovery/
+Win32/
+Win64/
+*.dcu
+*.dcp
+*.bpl
+*.exe
+*.o
+*.identcache
+*.local
+*.stat
+*.dsk
