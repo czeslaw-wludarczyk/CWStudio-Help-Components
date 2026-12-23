@@ -37,6 +37,8 @@ requires
   CWSHelpFmx;
 
 contains
+  CWS.Help.Fmx.WinUI.Chrome in '..\Source\Fmx\WinUI\CWS.Help.Fmx.WinUI.Chrome.pas',
+  CWS.Help.Fmx.WinUI.HelpForm in '..\Source\Fmx\WinUI\CWS.Help.Fmx.WinUI.HelpForm.pas',
   CWS.Help.Fmx.WinUI in '..\Source\Fmx\WinUI\CWS.Help.Fmx.WinUI.pas';
 
 end.

@@ -2,7 +2,7 @@
 rem Builds the WinUI 3 look of the FMX controls and its demo (Win32 + Win64):
 rem CWSHelpCore, CWSHelpFmx, CWSFMXComponents and CWSHelpFmxWinUI packages and
 rem FmxWinUIDemo into build\FmxWinUI\<platform>, and compiles the unit
-rem CWS.Help.Fmx.WinUI for macOS ARM64 (no linking).
+rem CWS.Help.Fmx.WinUI with the units it uses for macOS ARM64 (no linking).
 rem
 rem Needs the CWStudio FMX Components Library. Its root folder (with Source and
 rem Packages) is taken from the environment variable CWSFMX_LIB, by default the

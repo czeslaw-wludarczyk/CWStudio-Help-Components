@@ -4,6 +4,8 @@ unit CWS.Help.Fmx.HelpForm;
 
   TCWSHelpForm    - non-modal form hosting a TCWSHelpContainer. Built in code
                     (no .fmx file); one shared instance (TCWSHelpForm.Instance).
+                    A manager can use a descendant with another window frame
+                    (TCWSHelpManager.FormClass).
   TCWSHelpManager - non-visual component. Loads the help project, registers it
                     with the help system (System.HelpIntfs) and, because FMX has
                     no F1 routing of its own, hooks the OnKeyDown event of every
@@ -28,6 +30,9 @@ uses
   CWS.Help.Fmx.Container;
 
 type
+  TCWSHelpForm = class;
+  TCWSHelpFormClass = class of TCWSHelpForm;
+
   /// <summary>Help window with a TCWSHelpContainer. Use Instance to get the
   /// shared window; free it with ReleaseInstance (done in finalization).</summary>
   TCWSHelpForm = class(TForm)
@@ -41,6 +46,9 @@ type
     constructor CreateNew(AOwner: TComponent; Dummy: NativeInt = 0); override;
     /// <summary>The shared help window (created on first use).</summary>
     class function Instance: TCWSHelpForm; static;
+    /// <summary>The shared help window as an object of exactly AClass: a window of
+    /// another class is freed and created again.</summary>
+    class function InstanceOf(AClass: TCWSHelpFormClass): TCWSHelpForm; static;
     class function HasInstance: Boolean; static;
     /// <summary>Frees the shared window (safe when none exists).</summary>
     class procedure ReleaseInstance; static;
@@ -65,6 +73,7 @@ type
     FHomeTopic: string;
     FStylePreset: TCWSHelpStylePreset;
     FOnApplyStyle: TCWSHelpFormEvent;
+    FFormClass: TCWSHelpFormClass;
     FActive: Boolean;
     FHandleF1: Boolean;
     FExternalProject: TCWSHelpProject;
@@ -81,6 +90,8 @@ type
     procedure SetFormCaption(const AValue: string);
     procedure SetHomeTopic(const AValue: string);
     procedure SetStylePreset(const AValue: TCWSHelpStylePreset);
+    procedure SetFormClass(const AValue: TCWSHelpFormClass);
+    function ShowsProject: Boolean;
     function GetProject: TCWSHelpProject;
     procedure LoadProject;
     procedure ReleaseOwnedProject;
@@ -127,6 +138,11 @@ type
     /// is first shown, and again when the preset or the project changes): apply
     /// own colours to AForm.Container here.</summary>
     property OnApplyStyle: TCWSHelpFormEvent read FOnApplyStyle write FOnApplyStyle;
+    /// <summary>Class of the help window (default TCWSHelpForm): a descendant that
+    /// overrides CreateNew can have another frame. A window of this manager that
+    /// is already open is created again at the same place and topic, so do not
+    /// change the class in an event of that window.</summary>
+    property FormClass: TCWSHelpFormClass read FFormClass write SetFormClass;
   published
     /// <summary>Folder or .zip file with help.json and Markdown topics.</summary>
     property ContentPath: string read FContentPath write SetContentPath;
@@ -188,6 +204,15 @@ begin
   Result := GHelpForm;
 end;
 
+class function TCWSHelpForm.InstanceOf(AClass: TCWSHelpFormClass): TCWSHelpForm;
+begin
+  if (GHelpForm <> nil) and (GHelpForm.ClassType <> AClass) then
+    ReleaseInstance;
+  if GHelpForm = nil then
+    GHelpForm := AClass.CreateNew(nil);
+  Result := GHelpForm;
+end;
+
 class function TCWSHelpForm.HasInstance: Boolean;
 begin
   Result := GHelpForm <> nil;
@@ -236,6 +261,7 @@ begin
   inherited Create(AOwner);
   FHooks := TList<THook>.Create;
   FHandleF1 := True;
+  FFormClass := TCWSHelpForm;
   FStylePreset := hspLight;
 end;
 
@@ -243,8 +269,7 @@ destructor TCWSHelpManager.Destroy;
 var
   LShowsProject: Boolean;
 begin
-  LShowsProject := TCWSHelpForm.HasInstance and (GetProject <> nil) and
-    (TCWSHelpForm.Instance.Container.Project = GetProject);
+  LShowsProject := ShowsProject;
   Deactivate;
   // not left to the finalization: FMX frees style objects through the main
   // thread queue, which is no longer processed then
@@ -345,6 +370,44 @@ begin
   FStylePreset := AValue;
   if FActive and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
     ApplyStyle(TCWSHelpForm.Instance);
+end;
+
+function TCWSHelpManager.ShowsProject: Boolean;
+begin
+  Result := TCWSHelpForm.HasInstance and (GetProject <> nil) and
+    (TCWSHelpForm.Instance.Container.Project = GetProject);
+end;
+
+procedure TCWSHelpManager.SetFormClass(const AValue: TCWSHelpFormClass);
+var
+  LNew: TCWSHelpFormClass;
+  LForm: TCWSHelpForm;
+  LTopic: TCWSHelpTopic;
+  LVisible: Boolean;
+  LBounds: TRect;
+begin
+  LNew := AValue;
+  if LNew = nil then
+    LNew := TCWSHelpForm;
+  if LNew = FFormClass then
+    Exit;
+  FFormClass := LNew;
+  if (csDestroying in ComponentState) or not FActive or not ShowsProject then
+    Exit;
+  LForm := TCWSHelpForm.Instance;
+  LVisible := LForm.Visible;
+  LTopic := LForm.Container.Topic;
+  LBounds := LForm.Bounds;
+  TCWSHelpForm.ReleaseInstance;
+  if LVisible then
+  begin
+    LForm := PrepareForm;
+    LForm.Position := TFormPosition.Designed;
+    LForm.Bounds := LBounds;
+    LForm.Display;
+    if LTopic <> nil then
+      LForm.Container.GoTopic(LTopic);
+  end;
 end;
 
 procedure TCWSHelpManager.SetActive(const AValue: Boolean);
@@ -455,14 +518,11 @@ begin
   if FHooks <> nil then
     for LIndex := FHooks.Count - 1 downto 0 do
       UnhookForm(FHooks[LIndex].Form);
-  if TCWSHelpForm.HasInstance then
+  if ShowsProject then
   begin
     LForm := TCWSHelpForm.Instance;
-    if (GetProject <> nil) and (LForm.Container.Project = GetProject) then
-    begin
-      LForm.Hide;
-      LForm.Container.Project := nil;
-    end;
+    LForm.Hide;
+    LForm.Container.Project := nil;
   end;
   ReleaseOwnedProject;
 end;
@@ -624,8 +684,9 @@ begin
   Result := nil;
   if (GetProject = nil) or not FActive then
     Exit;
-  LFresh := not TCWSHelpForm.HasInstance;
-  Result := TCWSHelpForm.Instance;
+  LFresh := not TCWSHelpForm.HasInstance or
+    (TCWSHelpForm.Instance.ClassType <> FFormClass);
+  Result := TCWSHelpForm.InstanceOf(FFormClass);
   ApplyCaption(Result);
   Result.Container.HomeTopic := FHomeTopic;
   if LFresh or (Result.Container.Project <> GetProject) then

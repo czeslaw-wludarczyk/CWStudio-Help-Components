@@ -1,7 +1,9 @@
 unit CWS.Help.Fmx.WinUI;
 
-{ WinUI 3 look of the FMX help controls: colours and scroll bars of the
-  CWStudio FMX Components Library (units CWSFMX.WinUI.*, a separate product).
+{ WinUI 3 look of the FMX help controls: colours, scroll bars, chrome of the
+  container (CWS.Help.Fmx.WinUI.Chrome) and frame of the F1 window
+  (CWS.Help.Fmx.WinUI.HelpForm) in the style of the CWStudio FMX Components
+  Library (units CWSFMX.WinUI.*, a separate product).
 
     TCWSHelpWinUISkin.Attach(HelpContainer);   // embedded help
     TCWSHelpWinUISkin.Attach(HelpViewer);      // a viewer without container
@@ -12,7 +14,9 @@ unit CWS.Help.Fmx.WinUI;
 
   Palette: the nearest ICWSFMXPaletteSource above the control
   (TCWSFMXFormWinUI), else the application accent and the Windows app mode.
-  The F1 window takes the palette of the form that owns the manager.
+  The F1 window takes the palette of the form that owns the manager. Attach
+  sets FormClass of the manager to TCWSHelpWinUIForm, unless the application
+  has set a class of its own.
 
   Live updates: the skin is an invisible child control, so a WinUI form tells
   it about theme and accent changes as it tells every control of the library.
@@ -91,7 +95,6 @@ type
     procedure UpdateTheme(AForce: Boolean);
     procedure UpdateHelpForm(AForce: Boolean);
     procedure UpdateBars(AParent: TFmxObject);
-    procedure UpdateWindowCaption;
     { ICWSFMXPaletteClient }
     procedure PaletteChanged;
   protected
@@ -127,12 +130,11 @@ implementation
 
 uses
   System.SysUtils, System.Math,
-  {$IFDEF MSWINDOWS}
-  Winapi.Windows, Winapi.DwmApi, FMX.Platform.Win,
-  {$ENDIF}
+
   FMX.Forms, FMX.Platform,
   CWSFMX.WinUI.Graphics, CWSFMX.WinUI.Animator, CWSFMX.WinUI.Form,
-  CWS.Help.Core.Types, CWS.Help.Core.Document;
+  CWS.Help.Core.Types, CWS.Help.Core.Document,
+  CWS.Help.Fmx.WinUI.Chrome, CWS.Help.Fmx.WinUI.HelpForm;
 
 const
   PxToPt = 72 / 96;
@@ -340,6 +342,8 @@ begin
     FManager.OnApplyStyle := ManagerApplyStyle;
     if FManager.Owner is TFmxObject then
       Parent := TFmxObject(FManager.Owner);
+    if FManager.FormClass = TCWSHelpForm then
+      FManager.FormClass := TCWSHelpWinUIForm;
   end
   else
   begin
@@ -347,6 +351,7 @@ begin
     begin
       FContainer := TCWSHelpContainer(ATarget);
       FContainer.ScrollBarsClass := TCWSHelpWinUIScrollBars;
+      FContainer.ChromePainterClass := TCWSHelpWinUIChromePainter;
       FViewer := FContainer.Viewer;
     end
     else
@@ -378,6 +383,8 @@ begin
     LOurs := ManagerApplyStyle;
     if TMethod(FManager.OnApplyStyle) = TMethod(LOurs) then
       FManager.OnApplyStyle := FPreviousApplyStyle;
+    if FManager.FormClass = TCWSHelpWinUIForm then
+      FManager.FormClass := TCWSHelpForm;
   end;
   inherited;
 end;
@@ -431,7 +438,8 @@ begin
   LObject := Parent;
   while (LObject <> nil) and not (LObject is TCommonCustomForm) do
     LObject := LObject.Parent;
-  Result := (LObject is TCWSFMXFormWinUI) and TCWSFMXFormWinUI(LObject).IsBackdropActive;
+  Result := ((LObject is TCWSFMXFormWinUI) and TCWSFMXFormWinUI(LObject).IsBackdropActive) or
+    ((LObject is TCWSHelpWinUIForm) and TCWSHelpWinUIForm(LObject).IsBackdropActive);
 end;
 
 procedure TCWSHelpWinUISkin.UpdateTheme(AForce: Boolean);
@@ -464,6 +472,8 @@ begin
     Exit;
   FPalette := LPalette;
   FTransparentPanel := LBackdrop;
+  if (FSource <> nil) and (Owner.Owner is TCWSHelpWinUIForm) then
+    TCWSHelpWinUIForm(Owner.Owner).Palette := FPalette;
 
   FViewer.StyleSheet.BeginUpdate; // one new layout at the end
   try
@@ -475,6 +485,8 @@ begin
       LChrome := ChromePaletteOf(FPalette, FPalette.SolidBackgroundFillBase);
       if FTransparentPanel then
         LChrome.Panel := TAlphaColors.Null;
+      if FContainer.ChromePainter is TCWSHelpWinUIChromePainter then
+        TCWSHelpWinUIChromePainter(FContainer.ChromePainter).Palette := FPalette;
       FContainer.ChromePalette := LChrome;
     end;
     if Assigned(FOnThemeApplied) then
@@ -483,7 +495,6 @@ begin
     FViewer.StyleSheet.EndUpdate;
   end;
   UpdateBars(TFmxObject(Owner));
-  UpdateWindowCaption;
 end;
 
 procedure TCWSHelpWinUISkin.UpdateBars(AParent: TFmxObject);
@@ -496,25 +507,6 @@ begin
     else
       UpdateBars(AParent.Children[LIndex]);
 end;
-
-procedure TCWSHelpWinUISkin.UpdateWindowCaption;
-{$IFDEF MSWINDOWS}
-var
-  LForm: TCommonCustomForm;
-  LDark: BOOL;
-begin
-  // the F1 window has the native title bar
-  if (FSource = nil) or not (FContainer.Owner is TCWSHelpForm) then
-    Exit;
-  LForm := TCommonCustomForm(FContainer.Owner);
-  LForm.HandleNeeded;
-  LDark := FPalette.IsDark;
-  DwmSetWindowAttribute(FormToHWND(LForm), DWMWA_USE_IMMERSIVE_DARK_MODE, @LDark, SizeOf(LDark));
-end;
-{$ELSE}
-begin
-end;
-{$ENDIF}
 
 { ---- F1 window ---- }
 

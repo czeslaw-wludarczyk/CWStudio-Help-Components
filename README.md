@@ -542,6 +542,57 @@ container exist with the same names and behaviour. FMX only:
 | `ChromeTheme` (`cctAuto`, `cctLight`, `cctDark`, `cctCustom`) | `cctAuto` = dark when the style sheet background is dark; `cctCustom` = the assigned `ChromePalette` |
 | `ChromePalette` | the colours in use; assigning them sets `cctCustom`. A transparent `Panel` shows the form behind |
 | `ScrollBarsClass` | as in the viewer, for the viewer, the contents tree and the search results |
+| `ChromePainterClass`, `ChromePainter` | another look of the toolbar buttons, tabs, edit frames and rows: a descendant of `TCWSHelpChromePainter` (`CWS.Help.Fmx.Skin`), created and owned by the container. It paints and gives sizes; mouse, keys and layout stay in the container. nil (default) = the built-in look |
+
+**Your own navigation panel.** The left panel is optional: hide it with `ShowOutline = False` and put
+your own control beside the container. `Project.Roots` and the children of each topic give the table of
+contents, `GoTopic` opens a topic and `OnTopicChange` tells which one is open (links, back, search):
+
+```pascal
+// uses FMX.TreeView, CWS.Help.Core.Project;  ContentsTree: TTreeView beside Help
+procedure TMainForm.FillTree(AParent: TFmxObject; ATopic: TCWSHelpTopic);
+var
+  LItem: TTreeViewItem;
+  LIndex: Integer;
+begin
+  LItem := TTreeViewItem.Create(Self);
+  LItem.Text := ATopic.Title;
+  LItem.TagObject := ATopic;
+  LItem.Parent := AParent;
+  for LIndex := 0 to ATopic.ChildCount - 1 do
+    FillTree(LItem, ATopic[LIndex]);
+end;
+
+procedure TMainForm.UseOwnPanel;  // after the content was loaded
+var
+  LIndex: Integer;
+begin
+  Help.ShowOutline := False;
+  for LIndex := 0 to Help.Project.RootCount - 1 do
+    FillTree(ContentsTree, Help.Project.Roots[LIndex]);
+  ContentsTree.ExpandAll;
+  ContentsTree.OnChange := ContentsTreeChange;
+  Help.OnTopicChange := HelpTopicChange;
+end;
+
+procedure TMainForm.ContentsTreeChange(Sender: TObject);
+begin
+  if (ContentsTree.Selected <> nil) and (ContentsTree.Selected.TagObject <> Help.Topic) then
+    Help.GoTopic(TCWSHelpTopic(ContentsTree.Selected.TagObject));
+end;
+
+procedure TMainForm.HelpTopicChange(Sender: TObject; const ATopic: string);
+var
+  LIndex: Integer;
+begin
+  for LIndex := 0 to ContentsTree.GlobalCount - 1 do
+    if ContentsTree.ItemByGlobalIndex(LIndex).TagObject = Help.Topic then
+      ContentsTree.Selected := ContentsTree.ItemByGlobalIndex(LIndex);
+end;
+```
+
+`ShowSearchTab` (the full-text search) shows the built-in panel again. The items refer to topics of the
+project, so fill the tree again after the content was reloaded.
 
 ### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Fmx.HelpForm`)
 
@@ -553,6 +604,7 @@ All members of the VCL manager except `FollowVclStyle` exist with the same names
 | `HandleF1` | open the help window on F1 (default True) |
 | `HookForm(Form)`, `UnhookForm(Form)` | manual control of the F1 hook |
 | `OnApplyStyle(Sender, Form)` | after `StylePreset` was loaded into the help window: apply own colours to `Form.Container` (public, not published) |
+| `FormClass` | class of the help window, a descendant of `TCWSHelpForm` that overrides `CreateNew` (public, not published). A shared window of another class is freed and created again, so do not change it in an event of that window |
 
 F1 mechanism: forms of `Screen` are hooked when the manager becomes active and when they are
 shown or activated. The manager **chains** the form's previous `OnKeyDown` handler: that handler is
@@ -562,9 +614,9 @@ later is re-chained on activation, and removing the hook restores the previous o
 
 ### WinUI 3 look (`CWS.Help.Fmx.WinUI`)
 
-Optional: gives the FMX controls the colours, the text sizes and the scroll bars of the
-**CWStudio FMX Components Library** (a separate product, units `CWSFMX.WinUI.*`). Only this unit
-and the package `CWSHelpFmxWinUI` need the library.
+Optional: gives the FMX controls the colours, the text sizes, the scroll bars and the control look of
+the **CWStudio FMX Components Library** (a separate product, units `CWSFMX.WinUI.*`). Only the units
+`CWS.Help.Fmx.WinUI*` and the package `CWSHelpFmxWinUI` need the library.
 
 ```pascal
 uses CWS.Help.Fmx.WinUI;
@@ -579,6 +631,15 @@ the same one. The palette is that of the `TCWSFMXFormWinUI` around the control (
 of the form that owns it), on other forms the application accent and the Windows app mode. Changes
 of theme and accent are followed at runtime; topic, position, selection, matches and zoom stay.
 With an active backdrop (Mica) the toolbar and the left panel are transparent.
+
+* **Container**: subtle icon buttons (the texts become hints), text boxes with an accent line when
+  focused, tabs like a SelectorBar, and rounded rows with an accent pill in the contents tree and the
+  search results. They are painted by `TCWSHelpWinUIChromePainter` (`ChromePainterClass`).
+* **F1 window**: `Attach` sets `FormClass` of the manager to `TCWSHelpWinUIForm`
+  (`CWS.Help.Fmx.WinUI.HelpForm`), a `TCWSHelpForm` with the title bar of the library and Mica
+  (Windows 11 22H2; a solid colour on older systems, the native title bar on other platforms).
+  Its `Backdrop` property selects another material. Attach the skin before the application changes
+  `TCWSHelpForm.Instance`: a plain window that exists already is replaced.
 
 A theme change rewrites the **whole style sheet** and `ChromePalette`. Put your own changes in
 `OnThemeApplied`, which also fires when it is assigned:
@@ -731,8 +792,9 @@ mode and zoom. Debug builds report memory leaks on exit.
 * **VCL**: scroll bars are not skinned when a custom VCL style is active (native bars are used).
 * **VCL**: the GDI render mode has no anti-aliased rounded shapes (rounded corners, borders).
 * **FMX**: the default scroll bars stay light in a dark chrome (the WinUI look has its own).
-* **WinUI look**: headings are bold (the style sheet has no semi-bold), the chrome keeps the default
-  FMX font and the square selection of the contents tree.
+* **WinUI look**: headings are bold (the style sheet has no semi-bold); hover and selection change at
+  once, without the WinUI animations. As in the built-in look, the toolbar buttons and the tabs take
+  no keyboard focus.
 * **FMX / Linux**: the Linux FMX units are not compiled because FMXLinux is not installed
   (`build_fmx.bat` compiles only `CWS.Help.Fmx.Platform` for Linux64 then); macOS ARM64 is compiled.
 * **FMX**: the text baseline ascent is approximated on non-Windows platforms.

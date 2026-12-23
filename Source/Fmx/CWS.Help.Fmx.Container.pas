@@ -12,7 +12,8 @@ unit CWS.Help.Fmx.Container;
                   alias kept for compatibility
 
   The chrome (toolbar, tabs, tree, search box and results) is painted with
-  its own palette and follows the style sheet of the viewer (ChromeTheme). }
+  its own palette and follows the style sheet of the viewer (ChromeTheme). A
+  ChromePainterClass (CWS.Help.Fmx.Skin) replaces how its parts are drawn. }
 
 interface
 
@@ -56,6 +57,7 @@ type
     FOnStyled: TNotifyEvent;
   protected
     procedure ApplyStyle; override;
+    procedure DoMouseLeave; override;
   public
     property OnStyled: TNotifyEvent read FOnStyled write FOnStyled;
   end;
@@ -64,9 +66,21 @@ type
   private
     FOnStyled: TNotifyEvent;
     FSelRect: TRectangle;
+    FButton: TControl;
+    FPainter: TCWSHelpChromePainter;
+    FHot: Boolean;
+    function RowRect: TRectF;
+    procedure SetHot(AValue: Boolean);
   protected
     procedure ApplyStyle; override;
+    procedure FreeStyle; override;
+    procedure Paint; override;
+    procedure DoMouseEnter; override;
+    procedure DoMouseLeave; override;
   public
+    function PointInObject(X, Y: Single): Boolean; override;
+    /// <summary>Paints the row and the expand button (nil = the style does).</summary>
+    property Painter: TCWSHelpChromePainter read FPainter write FPainter;
     /// <summary>Selection background drawn by the container (owned by the style).</summary>
     property SelRect: TRectangle read FSelRect write FSelRect;
     property OnStyled: TNotifyEvent read FOnStyled write FOnStyled;
@@ -75,15 +89,45 @@ type
   TCWSHelpStyledEdit = class(TEdit)
   private
     FOnStyled: TNotifyEvent;
+    FOnStateChange: TNotifyEvent;
+    procedure StateChange;
   protected
     procedure ApplyStyle; override;
+    procedure DoEnter; override;
+    procedure DoExit; override;
+    procedure DoMouseEnter; override;
+    procedure DoMouseLeave; override;
   public
     property OnStyled: TNotifyEvent read FOnStyled write FOnStyled;
+    /// <summary>The focus or the pointer entered or left the edit.</summary>
+    property OnStateChange: TNotifyEvent read FOnStateChange write FOnStateChange;
+  end;
+
+  /// <summary>Frame around an edit of the container.</summary>
+  TCWSHelpEditHost = class(TRectangle)
+  private
+    FKind: TCWSHelpChromeEdit;
+    FEdit: TCWSHelpStyledEdit;
+    FPainter: TCWSHelpChromePainter;
+    procedure SetPainter(const AValue: TCWSHelpChromePainter);
+    procedure EditStateChange(Sender: TObject);
+  protected
+    procedure Paint; override;
+    procedure DoMouseEnter; override;
+    procedure DoMouseLeave; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Single); override;
+  public
+    property Kind: TCWSHelpChromeEdit read FKind write FKind;
+    property Edit: TCWSHelpStyledEdit read FEdit;
+    property Painter: TCWSHelpChromePainter read FPainter write SetPainter;
   end;
 
   /// <summary>Flat toolbar / tab button painted with the chrome palette.</summary>
   TCWSHelpFlatButton = class(TControl)
   private
+    FKind: TCWSHelpChromeButton;
+    FPainter: TCWSHelpChromePainter;
+    FTextWidth: Single;
     FText: string;
     FPalette: TCWSHelpChromePalette;
     FActive: Boolean;
@@ -93,6 +137,8 @@ type
     procedure SetText(const AValue: string);
     procedure SetActive(const AValue: Boolean);
     procedure SetPalette(const AValue: TCWSHelpChromePalette);
+    procedure SetPainter(const AValue: TCWSHelpChromePainter);
+    procedure UpdateCursor;
   protected
     procedure Paint; override;
     procedure DoMouseEnter; override;
@@ -104,6 +150,10 @@ type
     constructor Create(AOwner: TComponent); override;
     property Text: string read FText write SetText;
     property Palette: TCWSHelpChromePalette read FPalette write SetPalette;
+    property Kind: TCWSHelpChromeButton read FKind write FKind;
+    /// <summary>Paints the button in place of the built-in look; may show Kind as
+    /// an icon only.</summary>
+    property Painter: TCWSHelpChromePainter read FPainter write SetPainter;
     /// <summary>Tab style: bold text with an accent underline.</summary>
     property Underline: Boolean read FUnderline write FUnderline;
     property Active: Boolean read FActive write SetActive;
@@ -118,6 +168,8 @@ type
     FDragging: Boolean;
     FDownX: Single;
     FDownWidth: Single;
+    FSlim: Boolean;
+    FBackColor: TAlphaColor;
     procedure SetColor(const AValue: TAlphaColor);
   protected
     procedure Paint; override;
@@ -128,6 +180,9 @@ type
     constructor Create(AOwner: TComponent); override;
     property Target: TControl read FTarget write FTarget;
     property Color: TAlphaColor read FColor write SetColor;
+    /// <summary>Paints only a line at the right edge, over BackColor.</summary>
+    property Slim: Boolean read FSlim write FSlim;
+    property BackColor: TAlphaColor read FBackColor write FBackColor;
   end;
 
   /// <summary>One full-text search hit: title, heading and a snippet with
@@ -143,10 +198,13 @@ type
     FSelected: Boolean;
     FHot: Boolean;
     FTextInset: Single;
+    FPainter: TCWSHelpChromePainter;
     procedure SetSelected(const AValue: Boolean);
     procedure SetPalette(const AValue: TCWSHelpChromePalette);
+    procedure SetPainter(const AValue: TCWSHelpChromePainter);
     procedure DrawText(const ARect: TRectF; const AText: string; ABold: Boolean;
-      AColor: TAlphaColor; ASize: Single; const AMatches: TArray<TCWSHelpSearchMatch>);
+      AColor: TAlphaColor; const AFamily: string; ASize: Single;
+      const AMatches: TArray<TCWSHelpSearchMatch>);
   protected
     procedure Paint; override;
     procedure DoMouseEnter; override;
@@ -155,6 +213,7 @@ type
     constructor Create(AOwner: TComponent); override;
     procedure Fill(const AResult: TCWSHelpSearchResult; AIndex: Integer);
     property Palette: TCWSHelpChromePalette read FPalette write SetPalette;
+    property Painter: TCWSHelpChromePainter read FPainter write SetPainter;
     property ResultIndex: Integer read FResultIndex;
     /// <summary>Extra room right of the text (for scroll bars over it).</summary>
     property TextInset: Single read FTextInset write FTextInset;
@@ -177,7 +236,7 @@ type
     FHomeButton: TCWSHelpFlatButton;
     FPrevButton: TCWSHelpFlatButton;
     FNextButton: TCWSHelpFlatButton;
-    FFindHost: TRectangle;
+    FFindHost: TCWSHelpEditHost;
     FFindEdit: TCWSHelpStyledEdit;
     FCountLabel: TLabel;
     FLeftPanel: TRectangle;
@@ -188,12 +247,14 @@ type
     FTabContents: TLayout;
     FTabSearch: TLayout;
     FTree: TCWSHelpStyledTreeView;
-    FSearchHost: TRectangle;
+    FSearchHost: TCWSHelpEditHost;
     FSearchBar: TLayout;
     FSearchEdit: TCWSHelpStyledEdit;
     FResultsInfo: TLabel;
     FResultsPane: TLayout;
     FResultsBox: TVertScrollBox;
+    FChromePainterClass: TCWSHelpChromePainterClass;
+    FPainter: TCWSHelpChromePainter;
     FScrollBarsClass: TCWSHelpScrollBarsClass;
     FTreeBars: TCWSHelpScrollBars;
     FResultsBars: TCWSHelpScrollBars;
@@ -224,9 +285,9 @@ type
     FOnAppLink: TCWSHelpAppLinkEvent;
     FOnResolveImage: TCWSHelpResolveImageEvent;
     FOnTopicChange: TCWSHelpTopicChangeEvent;
-    function NewButton(const AText: string; AWidth: Single; AAlign: TAlignLayout;
+    function NewButton(const AText: string; AWidth: Single; AKind: TCWSHelpChromeButton;
       AHandler: TNotifyEvent): TCWSHelpFlatButton;
-    function NewEdit(AHost: TRectangle; const APrompt: string): TCWSHelpStyledEdit;
+    function NewEdit(AHost: TCWSHelpEditHost; const APrompt: string): TCWSHelpStyledEdit;
     function NewLabel(AParent: TFmxObject; AAlign: TAlignLayout; AWidth: Single): TLabel;
     procedure SetProject(const AValue: TCWSHelpProject);
     procedure SetContentPath(const AValue: string);
@@ -239,6 +300,9 @@ type
     procedure SetChromeTheme(const AValue: TCWSHelpChromeTheme);
     procedure SetChromePalette(const AValue: TCWSHelpChromePalette);
     procedure SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
+    procedure SetChromePainterClass(AValue: TCWSHelpChromePainterClass);
+    procedure ApplyChromeMetrics;
+    procedure ApplyFont(const ASettings: ITextSettings; ASmall: Boolean);
     function OverlayInset: Single;
     procedure BoxViewportChange(Sender: TObject; const AOldPosition, ANewPosition: TPointF;
       const AContentSizeChanged: Boolean);
@@ -350,6 +414,13 @@ type
     /// <summary>Own scroll bars over the viewer, the contents tree and the search
     /// results; nil (default) = FMX scroll bars.</summary>
     property ScrollBarsClass: TCWSHelpScrollBarsClass read FScrollBarsClass write SetScrollBarsClass;
+    /// <summary>Another look of the toolbar, the tabs, the edits and the rows; nil
+    /// (default) = the built-in one.</summary>
+    property ChromePainterClass: TCWSHelpChromePainterClass read FChromePainterClass
+      write SetChromePainterClass;
+    /// <summary>The painter in use (nil without ChromePainterClass). Assign
+    /// ChromePalette after changing its colours: that repaints the chrome.</summary>
+    property ChromePainter: TCWSHelpChromePainter read FPainter;
   published
     property Align;
     property Anchors;
@@ -420,7 +491,7 @@ type
 implementation
 
 uses
-  System.Math, System.IOUtils, CWS.Help.Core.Content;
+  System.Math, System.StrUtils, System.IOUtils, FMX.Forms, CWS.Help.Core.Content;
 
 type
   TStyledAccess = class(TStyledControl);
@@ -437,6 +508,13 @@ type
 
 const
   OverlayBarWidth = 16; // room for scroll bars over the tree and the results
+  ToolbarHeight = 36;
+  ToolbarPadding = 4;
+  TabBarHeight = 30;
+  TabWidth = 100;
+  SearchBarPadding: TRectF = (Left: 8; Top: 8; Right: 8; Bottom: 4);
+  SearchEditHeight = 28;
+  EditMargin = 4;
   ResultHeight = 92;
   MaxResults = 100;
 
@@ -526,14 +604,95 @@ begin
     FOnStyled(Self);
 end;
 
+procedure TCWSHelpStyledTreeView.DoMouseLeave;
+var
+  LPoint: TPointF;
+begin
+  inherited;
+  // FMX keeps the last hovered item. The expand button of an item takes the
+  // pointer from the tree too, but the row stays hovered then.
+  LPoint := ScreenToLocal(Screen.MousePos);
+  if (HoveredItem <> nil) and not LocalRect.Contains(LPoint) then
+    HoveredItem := nil;
+end;
+
 { TCWSHelpStyledTreeItem }
 
 procedure TCWSHelpStyledTreeItem.ApplyStyle;
 begin
   FSelRect := nil;
   inherited;
+  if not FindStyleResource<TControl>('button', FButton) then
+    FButton := nil;
   if Assigned(FOnStyled) then
     FOnStyled(Self);
+end;
+
+procedure TCWSHelpStyledTreeItem.FreeStyle;
+begin
+  FSelRect := nil;
+  FButton := nil;
+  inherited;
+end;
+
+function TCWSHelpStyledTreeItem.RowRect: TRectF;
+var
+  LTree: TCustomTreeView;
+begin
+  // an item starts at its level: the row covers the tree from edge to edge
+  Result := LocalRect;
+  LTree := TreeView;
+  if LTree <> nil then
+  begin
+    Result.Left := AbsoluteToLocal(LTree.LocalToAbsolute(PointF(0, 0))).X;
+    Result.Right := Result.Left + LTree.Width;
+  end;
+end;
+
+procedure TCWSHelpStyledTreeItem.SetHot(AValue: Boolean);
+begin
+  FHot := AValue;
+  // the row is wider than the item
+  if (FPainter <> nil) and (TreeView <> nil) then
+    TreeView.Repaint;
+end;
+
+procedure TCWSHelpStyledTreeItem.DoMouseEnter;
+begin
+  inherited;
+  SetHot(True);
+end;
+
+procedure TCWSHelpStyledTreeItem.DoMouseLeave;
+begin
+  inherited;
+  SetHot(False);
+end;
+
+function TCWSHelpStyledTreeItem.PointInObject(X, Y: Single): Boolean;
+begin
+  if FPainter <> nil then
+    Result := RowRect.Contains(AbsoluteToLocal(PointF(X, Y)))
+  else
+    Result := inherited;
+end;
+
+procedure TCWSHelpStyledTreeItem.Paint;
+var
+  LStates: TCWSHelpChromeStates;
+begin
+  inherited;
+  if FPainter = nil then
+    Exit;
+  LStates := [];
+  if FHot then
+    Include(LStates, hcsHot);
+  if IsSelected then
+    Include(LStates, hcsSelected);
+  FPainter.PaintRow(Canvas, RowRect, LStates, AbsoluteOpacity);
+  if (FButton <> nil) and FButton.Visible then
+    FPainter.PaintChevron(Canvas, AbsoluteToLocal(FButton.AbsoluteRect), IsExpanded,
+      AbsoluteOpacity);
 end;
 
 { TCWSHelpStyledEdit }
@@ -543,6 +702,90 @@ begin
   inherited;
   if Assigned(FOnStyled) then
     FOnStyled(Self);
+end;
+
+procedure TCWSHelpStyledEdit.StateChange;
+begin
+  if Assigned(FOnStateChange) then
+    FOnStateChange(Self);
+end;
+
+procedure TCWSHelpStyledEdit.DoEnter;
+begin
+  inherited;
+  StateChange;
+end;
+
+procedure TCWSHelpStyledEdit.DoExit;
+begin
+  inherited;
+  StateChange;
+end;
+
+procedure TCWSHelpStyledEdit.DoMouseEnter;
+begin
+  inherited;
+  StateChange;
+end;
+
+procedure TCWSHelpStyledEdit.DoMouseLeave;
+begin
+  inherited;
+  StateChange;
+end;
+
+{ TCWSHelpEditHost }
+
+procedure TCWSHelpEditHost.SetPainter(const AValue: TCWSHelpChromePainter);
+begin
+  FPainter := AValue;
+  Cursor := IfThen(AValue <> nil, crIBeam, crDefault);
+  Repaint;
+end;
+
+procedure TCWSHelpEditHost.EditStateChange(Sender: TObject);
+begin
+  if FPainter <> nil then
+    Repaint;
+end;
+
+procedure TCWSHelpEditHost.DoMouseEnter;
+begin
+  inherited;
+  EditStateChange(Self);
+end;
+
+procedure TCWSHelpEditHost.DoMouseLeave;
+begin
+  inherited;
+  EditStateChange(Self);
+end;
+
+procedure TCWSHelpEditHost.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Single);
+begin
+  inherited;
+  // a click beside the text
+  if (FPainter <> nil) and (Button = TMouseButton.mbLeft) and FEdit.CanFocus then
+    FEdit.SetFocus;
+end;
+
+procedure TCWSHelpEditHost.Paint;
+var
+  LStates: TCWSHelpChromeStates;
+begin
+  if FPainter = nil then
+  begin
+    inherited;
+    Exit;
+  end;
+  LStates := [];
+  if not AbsoluteEnabled then
+    Include(LStates, hcsDisabled);
+  if IsMouseOver or FEdit.IsMouseOver then
+    Include(LStates, hcsHot);
+  if FEdit.IsFocused then
+    Include(LStates, hcsFocused);
+  FPainter.PaintEdit(Canvas, LocalRect, FKind, LStates, AbsoluteOpacity);
 end;
 
 { TCWSHelpFlatButton }
@@ -581,6 +824,18 @@ begin
   Repaint;
 end;
 
+procedure TCWSHelpFlatButton.SetPainter(const AValue: TCWSHelpChromePainter);
+begin
+  FPainter := AValue;
+  UpdateCursor;
+  Repaint;
+end;
+
+procedure TCWSHelpFlatButton.UpdateCursor;
+begin
+  Cursor := IfThen(Enabled and (FPainter = nil), crHandPoint, crDefault);
+end;
+
 procedure TCWSHelpFlatButton.DoMouseEnter;
 begin
   inherited;
@@ -613,7 +868,7 @@ end;
 procedure TCWSHelpFlatButton.EnabledChanged;
 begin
   inherited;
-  Cursor := IfThen(Enabled, crHandPoint, crDefault);
+  UpdateCursor;
   Repaint;
 end;
 
@@ -621,8 +876,26 @@ procedure TCWSHelpFlatButton.Paint;
 var
   LRect: TRectF;
   LColor: TAlphaColor;
+  LStates: TCWSHelpChromeStates;
 begin
   LRect := LocalRect;
+  if FPainter <> nil then
+  begin
+    LStates := [];
+    if not Enabled then
+      Include(LStates, hcsDisabled);
+    if FHot then
+      Include(LStates, hcsHot);
+    if FDown then
+      Include(LStates, hcsPressed);
+    if FActive then
+      Include(LStates, hcsSelected);
+    if FUnderline then
+      FPainter.PaintTab(Canvas, LRect, FText, LStates, AbsoluteOpacity)
+    else
+      FPainter.PaintButton(Canvas, LRect, FKind, LStates, AbsoluteOpacity);
+    Exit;
+  end;
   if Enabled and not FUnderline and (FHot or FDown) then
   begin
     Canvas.Fill.Kind := TBrushKind.Solid;
@@ -678,10 +951,19 @@ begin
 end;
 
 procedure TCWSHelpSplitter.Paint;
+var
+  LRect: TRectF;
 begin
+  LRect := LocalRect;
   Canvas.Fill.Kind := TBrushKind.Solid;
+  if FSlim then
+  begin
+    Canvas.Fill.Color := FBackColor;
+    Canvas.FillRect(LRect, 0, 0, [], 1);
+    LRect.Left := LRect.Right - 1;
+  end;
   Canvas.Fill.Color := FColor;
-  Canvas.FillRect(LocalRect, 0, 0, [], 1);
+  Canvas.FillRect(LRect, 0, 0, [], 1);
 end;
 
 procedure TCWSHelpSplitter.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Single);
@@ -748,6 +1030,13 @@ begin
   Repaint;
 end;
 
+procedure TCWSHelpResultItem.SetPainter(const AValue: TCWSHelpChromePainter);
+begin
+  FPainter := AValue;
+  Cursor := IfThen(AValue = nil, crHandPoint, crDefault);
+  Repaint;
+end;
+
 procedure TCWSHelpResultItem.DoMouseEnter;
 begin
   inherited;
@@ -763,7 +1052,8 @@ begin
 end;
 
 procedure TCWSHelpResultItem.DrawText(const ARect: TRectF; const AText: string; ABold: Boolean;
-  AColor: TAlphaColor; ASize: Single; const AMatches: TArray<TCWSHelpSearchMatch>);
+  AColor: TAlphaColor; const AFamily: string; ASize: Single;
+  const AMatches: TArray<TCWSHelpSearchMatch>);
 var
   LLayout: TTextLayout;
   LBoldFont: TFont;
@@ -774,7 +1064,7 @@ begin
   LBoldFont := TFont.Create;
   LLayout := TTextLayoutManager.DefaultTextLayout.Create(Canvas);
   try
-    LBoldFont.Family := DefaultFontFamily;
+    LBoldFont.Family := AFamily;
     LBoldFont.Size := ASize;
     LBoldFont.Style := [TFontStyle.fsBold];
     LLayout.BeginUpdate;
@@ -812,8 +1102,35 @@ procedure TCWSHelpResultItem.Paint;
 var
   LRect: TRectF;
   LTop, LRight: Single;
+  LStates: TCWSHelpChromeStates;
+  LMetrics: TCWSHelpChromeMetrics;
 begin
   LRect := LocalRect;
+  if FPainter <> nil then
+  begin
+    LStates := [];
+    if FHot then
+      Include(LStates, hcsHot);
+    if FSelected then
+      Include(LStates, hcsSelected);
+    FPainter.PaintRow(Canvas, LRect, LStates, AbsoluteOpacity);
+    LMetrics := FPainter.Metrics;
+    LRight := LRect.Right - Max(12, FTextInset);
+    LTop := 8;
+    DrawText(RectF(16, LTop, LRight, LTop + 20), FTitle, True, FPalette.Text,
+      LMetrics.FontFamily, LMetrics.FontSize, nil);
+    LTop := LTop + 20;
+    if FHeading <> '' then
+    begin
+      DrawText(RectF(16, LTop, LRight, LTop + 16), FHeading, False, FPalette.Accent,
+        LMetrics.SmallFontFamily, LMetrics.SmallFontSize, nil);
+      LTop := LTop + 17;
+    end;
+    // room for two lines
+    DrawText(RectF(16, LTop, LRight, LTop + 34), FSnippet, False, FPalette.TextDim,
+      LMetrics.SmallFontFamily, LMetrics.SmallFontSize, FMatches);
+    Exit;
+  end;
   if FSelected or FHot then
   begin
     Canvas.Fill.Kind := TBrushKind.Solid;
@@ -826,15 +1143,17 @@ begin
   Canvas.DrawLine(PointF(0, LRect.Bottom - 0.5), PointF(LRect.Right, LRect.Bottom - 0.5), 1);
   LTop := 6;
   LRight := LRect.Right - Max(8, FTextInset);
-  DrawText(RectF(10, LTop, LRight, LTop + 18), FTitle, True, FPalette.Text, 13, nil);
+  DrawText(RectF(10, LTop, LRight, LTop + 18), FTitle, True, FPalette.Text,
+    DefaultFontFamily, 13, nil);
   LTop := LTop + 19;
   if FHeading <> '' then
   begin
-    DrawText(RectF(10, LTop, LRight, LTop + 15), FHeading, False, FPalette.Accent, 11, nil);
+    DrawText(RectF(10, LTop, LRight, LTop + 15), FHeading, False, FPalette.Accent,
+      DefaultFontFamily, 11, nil);
     LTop := LTop + 16;
   end;
   DrawText(RectF(10, LTop, LRight, LRect.Bottom - 4), FSnippet, False, FPalette.TextDim,
-    11, FMatches);
+    DefaultFontFamily, 11, FMatches);
 end;
 
 { TCWSHelpContainer }
@@ -860,21 +1179,20 @@ begin
   FToolbar.HitTest := False;
   FToolbar.Parent := Self;
   FToolbar.Align := TAlignLayout.Top;
-  FToolbar.Height := 36;
   FToolbar.Stroke.Kind := TBrushKind.None;
-  FToolbar.Padding.Rect := RectF(4, 4, 4, 4);
 
-  // Left-aligned controls stack in reverse creation order
-  FNextButton := NewButton('Next '#$25B6, 62, TAlignLayout.Left, NextClick);
-  FPrevButton := NewButton(#$25C0' Prev', 62, TAlignLayout.Left, PrevClick);
-  FHomeButton := NewButton('Home', 52, TAlignLayout.Left, HomeClick);
-  FForwardButton := NewButton('Forward', 62, TAlignLayout.Left, ForwardClick);
-  FBackButton := NewButton('Back', 52, TAlignLayout.Left, BackClick);
+  // ApplyChromeMetrics puts them in order
+  FNextButton := NewButton('Next '#$25B6, 62, hcbNext, NextClick);
+  FPrevButton := NewButton(#$25C0' Prev', 62, hcbPrevious, PrevClick);
+  FHomeButton := NewButton('Home', 52, hcbHome, HomeClick);
+  FForwardButton := NewButton('Forward', 62, hcbForward, ForwardClick);
+  FBackButton := NewButton('Back', 52, hcbBack, BackClick);
   FHomeButton.Margins.Right := 10;
   FPrevButton.Hint := 'Previous topic';
   FNextButton.Hint := 'Next topic';
 
-  FFindHost := TRectangle.Create(Self);
+  FFindHost := TCWSHelpEditHost.Create(Self);
+  FFindHost.Kind := hceFind;
   FFindHost.Stored := False;
   FFindHost.Parent := FToolbar;
   FFindHost.Align := TAlignLayout.Right;
@@ -913,14 +1231,14 @@ begin
   FTabBar.Locked := True;
   FTabBar.Parent := FLeftPanel;
   FTabBar.Align := TAlignLayout.Top;
-  FTabBar.Height := 30;
+
   FTabBar.Fill.Kind := TBrushKind.None;
   FTabBar.Stroke.Kind := TBrushKind.None;
   FTabContentsButton := TCWSHelpFlatButton.Create(Self);
   FTabContentsButton.Stored := False;
   FTabContentsButton.Parent := FTabBar;
   FTabContentsButton.Align := TAlignLayout.MostLeft;
-  FTabContentsButton.Width := 100;
+
   FTabContentsButton.Text := 'Contents';
   FTabContentsButton.Underline := True;
   FTabContentsButton.Active := True;
@@ -929,7 +1247,7 @@ begin
   FTabSearchButton.Stored := False;
   FTabSearchButton.Parent := FTabBar;
   FTabSearchButton.Align := TAlignLayout.Left;
-  FTabSearchButton.Width := 100;
+
   FTabSearchButton.Text := 'Search';
   FTabSearchButton.Underline := True;
   FTabSearchButton.OnClick := TabSearchClick;
@@ -962,9 +1280,9 @@ begin
   FSearchBar.Stored := False;
   FSearchBar.Parent := FTabSearch;
   FSearchBar.Align := TAlignLayout.Top;
-  FSearchBar.Height := 40;
-  FSearchBar.Padding.Rect := RectF(8, 8, 8, 4);
-  FSearchHost := TRectangle.Create(Self);
+  FSearchBar.Padding.Rect := SearchBarPadding;
+  FSearchHost := TCWSHelpEditHost.Create(Self);
+  FSearchHost.Kind := hceSearch;
   FSearchHost.Stored := False;
   FSearchHost.Parent := FSearchBar;
   FSearchHost.Align := TAlignLayout.Client;
@@ -1013,6 +1331,7 @@ begin
   FViewer.OnDocumentChange := ViewerDocumentChange;
   FViewer.OnKeyDown := ViewerKeyDown;
   FViewer.OnStyleSheetChanged := ViewerStyleSheetChanged;
+  ApplyChromeMetrics;
   ApplyChrome;
   UpdateButtons;
 end;
@@ -1026,16 +1345,18 @@ begin
   FTreeItems.Free;
   FHistory.Free;
   inherited;
+  FPainter.Free; // the parts refer to it
 end;
 
-function TCWSHelpContainer.NewButton(const AText: string; AWidth: Single; AAlign: TAlignLayout;
-  AHandler: TNotifyEvent): TCWSHelpFlatButton;
+function TCWSHelpContainer.NewButton(const AText: string; AWidth: Single;
+  AKind: TCWSHelpChromeButton; AHandler: TNotifyEvent): TCWSHelpFlatButton;
 begin
   Result := TCWSHelpFlatButton.Create(Self);
   Result.Stored := False;
   Result.Parent := FToolbar;
-  Result.Align := AAlign;
-  Result.Width := AWidth;
+  Result.Align := TAlignLayout.Left;
+  Result.FTextWidth := AWidth;
+  Result.Kind := AKind;
   Result.Text := AText;
   Result.Margins.Right := 2;
   Result.OnClick := AHandler;
@@ -1054,17 +1375,18 @@ begin
   Result.HitTest := False;
 end;
 
-function TCWSHelpContainer.NewEdit(AHost: TRectangle; const APrompt: string): TCWSHelpStyledEdit;
+function TCWSHelpContainer.NewEdit(AHost: TCWSHelpEditHost; const APrompt: string): TCWSHelpStyledEdit;
 begin
   Result := TCWSHelpStyledEdit.Create(Self);
   Result.Stored := False;
   Result.StyleLookup := 'transparentedit';
   Result.Parent := AHost;
   Result.Align := TAlignLayout.Client;
-  Result.Margins.Rect := RectF(4, 0, 4, 0);
   Result.TextPrompt := APrompt;
   Result.StyledSettings := Result.StyledSettings - [TStyledSetting.FontColor];
   Result.OnStyled := EditApplyStyle;
+  Result.OnStateChange := AHost.EditStateChange;
+  AHost.FEdit := Result;
 end;
 
 procedure TCWSHelpContainer.Loaded;
@@ -1206,6 +1528,131 @@ begin
   Result := IfThen(FScrollBarsClass <> nil, OverlayBarWidth, 0);
 end;
 
+{ ---- chrome painter ---- }
+
+procedure TCWSHelpContainer.SetChromePainterClass(AValue: TCWSHelpChromePainterClass);
+var
+  LOld: TCWSHelpChromePainter;
+begin
+  if AValue = FChromePainterClass then
+    Exit;
+  LOld := FPainter;
+  FPainter := nil;
+  FChromePainterClass := AValue;
+  if AValue <> nil then
+    FPainter := AValue.Create;
+  ApplyChromeMetrics;
+  LOld.Free;
+  ApplyChrome;
+end;
+
+procedure TCWSHelpContainer.ApplyChromeMetrics;
+var
+  LMetrics: TCWSHelpChromeMetrics;
+  LItem: TTreeViewItem;
+  LRow: TCWSHelpResultItem;
+  LLeft: Single;
+
+  procedure SetButton(AButton: TCWSHelpFlatButton);
+  begin
+    AButton.Painter := FPainter;
+    AButton.Position.X := LLeft; // left-aligned controls are ordered by position
+    AButton.Width := IfThen(FPainter <> nil, LMetrics.ButtonWidth, AButton.FTextWidth);
+    LLeft := LLeft + AButton.Width + AButton.Margins.Right;
+  end;
+
+  procedure SetTab(ATab: TCWSHelpFlatButton);
+  begin
+    ATab.Painter := FPainter;
+    if FPainter <> nil then
+      ATab.Width := FPainter.TabWidth(ATab.Text)
+    else
+      ATab.Width := TabWidth;
+  end;
+
+  procedure SetHost(AHost: TCWSHelpEditHost);
+  begin
+    AHost.Painter := FPainter;
+    AHost.Edit.Margins.Rect := RectF(LMetrics.EditPaddingLeft, 0, LMetrics.EditPaddingRight, 0);
+  end;
+
+begin
+  if FPainter <> nil then
+    LMetrics := FPainter.Metrics
+  else
+  begin
+    LMetrics := Default(TCWSHelpChromeMetrics);
+    LMetrics.ToolbarPadding := ToolbarPadding;
+    LMetrics.ControlHeight := SearchEditHeight;
+    LMetrics.TabBarHeight := TabBarHeight;
+    LMetrics.EditPaddingLeft := EditMargin;
+    LMetrics.EditPaddingRight := EditMargin;
+  end;
+  FToolbar.Height := LMetrics.ControlHeight + 2 * LMetrics.ToolbarPadding;
+  FToolbar.Padding.Rect := RectF(LMetrics.ToolbarPadding, LMetrics.ToolbarPadding,
+    LMetrics.ToolbarPadding, LMetrics.ToolbarPadding);
+  LLeft := LMetrics.ToolbarPadding;
+  FToolbar.BeginUpdate;
+  try
+    SetButton(FBackButton);
+    SetButton(FForwardButton);
+    SetButton(FHomeButton);
+    SetButton(FPrevButton);
+    SetButton(FNextButton);
+  finally
+    FToolbar.EndUpdate;
+  end;
+  // the painted buttons may show an icon only
+  FBackButton.Hint := IfThen(FPainter <> nil, FBackButton.Text, '');
+  FForwardButton.Hint := IfThen(FPainter <> nil, FForwardButton.Text, '');
+  FHomeButton.Hint := IfThen(FPainter <> nil, FHomeButton.Text, '');
+  FTabBar.Height := LMetrics.TabBarHeight;
+  SetTab(FTabContentsButton);
+  SetTab(FTabSearchButton);
+  SetHost(FFindHost);
+  SetHost(FSearchHost);
+  FSearchBar.Height := SearchBarPadding.Top + LMetrics.ControlHeight + SearchBarPadding.Bottom;
+  FSplitter.Slim := FPainter <> nil;
+  FTree.BeginUpdate;
+  try
+    for LItem in FTreeItems.Values do
+    begin
+      TCWSHelpStyledTreeItem(LItem).Painter := FPainter;
+      LItem.Margins.Left := LMetrics.TreeMargin;
+    end;
+    FTree.ItemHeight := LMetrics.TreeRowHeight;
+  finally
+    FTree.EndUpdate;
+  end;
+  for LRow in FResultRows do
+    LRow.Painter := FPainter;
+end;
+
+procedure TCWSHelpContainer.ApplyFont(const ASettings: ITextSettings; ASmall: Boolean);
+const
+  FontSettings = [TStyledSetting.Family, TStyledSetting.Size];
+var
+  LMetrics: TCWSHelpChromeMetrics;
+begin
+  if FPainter = nil then
+  begin
+    ASettings.StyledSettings := ASettings.StyledSettings + FontSettings;
+    Exit;
+  end;
+  LMetrics := FPainter.Metrics;
+  ASettings.StyledSettings := ASettings.StyledSettings - FontSettings;
+  if ASmall then
+  begin
+    ASettings.TextSettings.Font.Family := LMetrics.SmallFontFamily;
+    ASettings.TextSettings.Font.Size := LMetrics.SmallFontSize;
+  end
+  else
+  begin
+    ASettings.TextSettings.Font.Family := LMetrics.FontFamily;
+    ASettings.TextSettings.Font.Size := LMetrics.FontSize;
+  end;
+end;
+
 procedure TCWSHelpContainer.BoxViewportChange(Sender: TObject; const AOldPosition,
   ANewPosition: TPointF; const AContentSizeChanged: Boolean);
 begin
@@ -1304,6 +1751,7 @@ procedure TCWSHelpContainer.ApplyTreeItemColors(AItem: TTreeViewItem);
 begin
   AItem.StyledSettings := AItem.StyledSettings - [TStyledSetting.FontColor];
   AItem.TextSettings.FontColor := FPalette.Text;
+  ApplyFont(AItem, False);
 end;
 
 procedure TCWSHelpContainer.AddTreeItems(AParent: TFmxObject; ATopic: TCWSHelpTopic);
@@ -1319,6 +1767,9 @@ begin
   LItem.Text := LTitle;
   LItem.TagObject := ATopic;
   LItem.Margins.Right := OverlayInset;
+  if FPainter <> nil then
+    LItem.Margins.Left := FPainter.Metrics.TreeMargin;
+  TCWSHelpStyledTreeItem(LItem).Painter := FPainter;
   ApplyTreeItemColors(LItem);
   TCWSHelpStyledTreeItem(LItem).OnStyled := ItemApplyStyle;
   LItem.Parent := AParent;
@@ -1805,6 +2256,7 @@ begin
       LRow := TCWSHelpResultItem.Create(Self);
       LRow.Stored := False;
       LRow.Palette := FPalette;
+      LRow.Painter := FPainter;
       LRow.TextInset := OverlayInset;
       LRow.Fill(FResults[LIndex], LIndex);
       LRow.Align := TAlignLayout.Top;
@@ -1892,6 +2344,13 @@ var
   LObject: TFmxObject;
 begin
   AEdit.TextSettings.FontColor := FPalette.Text;
+  ApplyFont(AEdit, False);
+  if FPainter <> nil then
+  begin
+    AEdit.Caret.Color := FPalette.Text;
+    AEdit.SelectionFill.Kind := TBrushKind.Solid;
+    AEdit.SelectionFill.Color := FPainter.Metrics.EditSelection;
+  end;
   LObject := AEdit.FindStyleResource('prompt');
   if LObject is TText then
     TText(LObject).Color := FPalette.TextDim
@@ -1920,6 +2379,8 @@ begin
   begin
     FMX.Objects.TPath(AObject).Fill.Kind := TBrushKind.Solid;
     FMX.Objects.TPath(AObject).Fill.Color := FPalette.TextDim;
+    if FPainter <> nil then
+      FMX.Objects.TPath(AObject).Fill.Kind := TBrushKind.None; // drawn by the item
   end;
   for LIndex := 0 to AObject.ChildrenCount - 1 do
     ColorPaths(AObject.Children[LIndex]);
@@ -1929,6 +2390,8 @@ procedure TCWSHelpContainer.UpdateSelection;
 var
   LItem: TTreeViewItem;
 begin
+  if FPainter <> nil then
+    FTree.Repaint; // the items paint their rows
   for LItem in FTreeItems.Values do
     if TCWSHelpStyledTreeItem(LItem).SelRect <> nil then
     begin
@@ -1946,7 +2409,7 @@ var
 begin
   LItem := TTreeViewItem(Sender);
   LRoot := TStyledAccess(LItem).ResourceControl;
-  if LRoot <> nil then
+  if (LRoot <> nil) and (FPainter = nil) then
   begin
     LRect := TRectangle.Create(LRoot);
     LRect.HitTest := False;
@@ -1998,6 +2461,7 @@ var
   begin
     ALabel.StyledSettings := ALabel.StyledSettings - [TStyledSetting.FontColor];
     ALabel.TextSettings.FontColor := AColor;
+    ApplyFont(ALabel, True);
   end;
 
 begin
@@ -2013,6 +2477,9 @@ begin
   FLeftPanel.Stroke.Kind := TBrushKind.Solid;
   FLeftPanel.Stroke.Color := FPalette.Border;
   FLeftPanel.Sides := [TSide.Right];
+  if FPainter <> nil then
+    FLeftPanel.Stroke.Kind := TBrushKind.None; // the splitter draws the line
+  FSplitter.BackColor := FPalette.Panel;
   FSplitter.Color := FPalette.Border;
   SetHost(FFindHost);
   SetHost(FSearchHost);
