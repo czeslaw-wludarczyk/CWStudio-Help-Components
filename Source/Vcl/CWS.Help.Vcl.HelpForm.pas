@@ -12,7 +12,8 @@ unit CWS.Help.Vcl.HelpForm;
 
   Drop a TCWSHelpManager on the main form, set ContentPath (folder or .zip)
   or ResourceName and Active = True; give controls a HelpContext (declared in
-  the "contexts" of help.json topics) and press F1. }
+  the "contexts" of help.json topics) and press F1. An application can show a
+  window class of its own (TCWSHelpManager.FormClass). }
 
 interface
 
@@ -24,6 +25,9 @@ uses
   CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Container;
 
 type
+  TCWSHelpForm = class;
+  TCWSHelpFormClass = class of TCWSHelpForm;
+
   /// <summary>Help window with a TCWSHelpContainer. Use Instance to get the
   /// shared window; free it with ReleaseInstance (done in finalization).</summary>
   TCWSHelpForm = class(TForm)
@@ -43,6 +47,9 @@ type
     /// <summary>The single help window (created on first use, owned by
     /// Application).</summary>
     class function Instance: TCWSHelpForm;
+    /// <summary>The shared help window as an object of exactly AClass: a window of
+    /// another class is freed and created again.</summary>
+    class function InstanceOf(AClass: TCWSHelpFormClass): TCWSHelpForm;
     class function HasInstance: Boolean;
     /// <summary>Frees the singleton (safe when none exists).</summary>
     class procedure ReleaseInstance;
@@ -50,6 +57,9 @@ type
     procedure Display;
     property Container: TCWSHelpContainer read FContainer;
   end;
+
+  /// <summary>Event about the help window of a manager.</summary>
+  TCWSHelpFormEvent = procedure(Sender: TObject; AForm: TCWSHelpForm) of object;
 
   TCWSHelpManager = class(TComponent)
   private class var
@@ -61,6 +71,8 @@ type
     FHomeTopic: string;
     FStylePreset: TCWSHelpStylePreset;
     FFollowVclStyle: Boolean;
+    FOnApplyStyle: TCWSHelpFormEvent;
+    FFormClass: TCWSHelpFormClass;
     FActive: Boolean;
     FExternalProject: TCWSHelpProject;
     FOwnedProject: TCWSHelpProject;
@@ -72,20 +84,23 @@ type
     procedure SetHomeTopic(const AValue: string);
     procedure SetStylePreset(AValue: TCWSHelpStylePreset);
     procedure SetFollowVclStyle(AValue: Boolean);
+    procedure SetFormClass(AValue: TCWSHelpFormClass);
     procedure SetActive(AValue: Boolean);
+    function ShowsProject: Boolean;
     procedure Activate;
     procedure Deactivate;
     procedure Reactivate;
     procedure LoadProject;
     procedure ReleaseOwnedProject;
     procedure ApplyCaption(AForm: TCWSHelpForm);
-    procedure ApplyStyle(AContainer: TCWSHelpContainer);
+    procedure ApplyStyle(AForm: TCWSHelpForm);
     function PrepareForm: TCWSHelpForm;
     procedure DisplayTopic(ATopic: TCWSHelpTopic; const AAnchor: string);
     procedure DisplayContents;
   protected
     procedure Loaded; override;
   public
+    constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     /// <summary>Shows the help window at the home topic (or keeps the current topic).</summary>
     function ShowHelp: Boolean;
@@ -103,6 +118,15 @@ type
     procedure HideHelp;
     /// <summary>The loaded project (external or owned) or nil while inactive.</summary>
     property Project: TCWSHelpProject read GetProject write SetProject;
+    /// <summary>Fires after StylePreset or the colours of the VCL style were loaded
+    /// into the help window (each time before it is shown and when one of them
+    /// changes): apply own colours to AForm.Container here.</summary>
+    property OnApplyStyle: TCWSHelpFormEvent read FOnApplyStyle write FOnApplyStyle;
+    /// <summary>Class of the help window (default TCWSHelpForm): a descendant that
+    /// overrides Create can have another frame. A window of this manager that is
+    /// already open is created again at the same place and topic, so do not change
+    /// the class in an event of that window.</summary>
+    property FormClass: TCWSHelpFormClass read FFormClass write SetFormClass;
   published
     /// <summary>Folder or .zip file with help.json and Markdown topics.</summary>
     property ContentPath: string read FContentPath write SetContentPath;
@@ -163,6 +187,15 @@ begin
   Result := FInstance;
 end;
 
+class function TCWSHelpForm.InstanceOf(AClass: TCWSHelpFormClass): TCWSHelpForm;
+begin
+  if (FInstance <> nil) and (FInstance.ClassType <> AClass) then
+    ReleaseInstance;
+  if FInstance = nil then
+    FInstance := AClass.Create(Application);
+  Result := FInstance;
+end;
+
 class function TCWSHelpForm.HasInstance: Boolean;
 begin
   Result := FInstance <> nil;
@@ -210,6 +243,12 @@ begin
 end;
 
 { TCWSHelpManager }
+
+constructor TCWSHelpManager.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FFormClass := TCWSHelpForm;
+end;
 
 destructor TCWSHelpManager.Destroy;
 begin
@@ -293,14 +332,50 @@ procedure TCWSHelpManager.SetStylePreset(AValue: TCWSHelpStylePreset);
 begin
   FStylePreset := AValue;
   if FActive and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
-    ApplyStyle(TCWSHelpForm.Instance.Container);
+    ApplyStyle(TCWSHelpForm.Instance);
 end;
 
 procedure TCWSHelpManager.SetFollowVclStyle(AValue: Boolean);
 begin
   FFollowVclStyle := AValue;
   if FActive and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
-    ApplyStyle(TCWSHelpForm.Instance.Container);
+    ApplyStyle(TCWSHelpForm.Instance);
+end;
+
+function TCWSHelpManager.ShowsProject: Boolean;
+begin
+  Result := TCWSHelpForm.HasInstance and (GetProject <> nil) and
+    (TCWSHelpForm.Instance.Container.Project = GetProject);
+end;
+
+procedure TCWSHelpManager.SetFormClass(AValue: TCWSHelpFormClass);
+var
+  LForm: TCWSHelpForm;
+  LTopic: TCWSHelpTopic;
+  LVisible: Boolean;
+  LBounds: TRect;
+begin
+  if AValue = nil then
+    AValue := TCWSHelpForm;
+  if AValue = FFormClass then
+    Exit;
+  FFormClass := AValue;
+  if (csDestroying in ComponentState) or not FActive or not ShowsProject then
+    Exit;
+  LForm := TCWSHelpForm.Instance;
+  LVisible := LForm.Visible;
+  LTopic := LForm.Container.Topic;
+  LBounds := LForm.BoundsRect;
+  TCWSHelpForm.ReleaseInstance;
+  if LVisible then
+  begin
+    LForm := PrepareForm;
+    LForm.Position := poDesigned;
+    LForm.BoundsRect := LBounds;
+    LForm.Display;
+    if LTopic <> nil then
+      LForm.Container.GoTopic(LTopic);
+  end;
 end;
 
 procedure TCWSHelpManager.SetActive(AValue: Boolean);
@@ -399,14 +474,11 @@ begin
     CWSHelpUnregisterViewer;
     FActiveManager := nil;
   end;
-  if TCWSHelpForm.HasInstance then
+  if ShowsProject then
   begin
     LForm := TCWSHelpForm.Instance;
-    if (GetProject <> nil) and (LForm.Container.Project = GetProject) then
-    begin
-      LForm.Hide;
-      LForm.Container.Project := nil;
-    end;
+    LForm.Hide;
+    LForm.Container.Project := nil;
   end;
   ReleaseOwnedProject;
 end;
@@ -419,11 +491,13 @@ begin
     AForm.Caption := GetProject.Title;
 end;
 
-procedure TCWSHelpManager.ApplyStyle(AContainer: TCWSHelpContainer);
+procedure TCWSHelpManager.ApplyStyle(AForm: TCWSHelpForm);
 begin
-  AContainer.Viewer.FollowVclStyle := FFollowVclStyle;
+  AForm.Container.Viewer.FollowVclStyle := FFollowVclStyle;
   if not FFollowVclStyle then
-    AContainer.Viewer.StyleSheet.LoadPreset(FStylePreset);
+    AForm.Container.Viewer.StyleSheet.LoadPreset(FStylePreset);
+  if Assigned(FOnApplyStyle) then
+    FOnApplyStyle(Self, AForm);
 end;
 
 function TCWSHelpManager.PrepareForm: TCWSHelpForm;
@@ -431,9 +505,9 @@ begin
   Result := nil;
   if (GetProject = nil) or not FActive then
     Exit;
-  Result := TCWSHelpForm.Instance;
+  Result := TCWSHelpForm.InstanceOf(FFormClass);
   ApplyCaption(Result);
-  ApplyStyle(Result.Container);
+  ApplyStyle(Result);
   Result.Container.HomeTopic := FHomeTopic;
   if Result.Container.Project <> GetProject then
     Result.Container.Project := GetProject;

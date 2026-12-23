@@ -4,8 +4,9 @@ unit CWS.Help.Vcl.Viewer;
 
   The control parses Markdown into a document tree, lays it out with
   TCWSHelpLayout and paints it through Direct2D/DirectWrite (automatic
-  fallback to GDI). It supports native scroll bars, smooth mouse wheel,
-  keyboard navigation, selection, copy, zoom, search and link handling. }
+  fallback to GDI). It supports native scroll bars (or own ones, see
+  ScrollBarsClass), smooth mouse wheel, keyboard navigation, selection, copy,
+  zoom, search and link handling. }
 
 interface
 
@@ -16,11 +17,13 @@ uses
   CWS.Help.Core.Types, CWS.Help.Core.Document, CWS.Help.Core.Parser,
   CWS.Help.Core.Style, CWS.Help.Core.Canvas, CWS.Help.Core.Layout,
   CWS.Help.Core.Layout.Types, CWS.Help.Core.Project, CWS.Help.Core.Viewer,
-  CWS.Help.Vcl.Canvas;
+  CWS.Help.Vcl.Canvas, CWS.Help.Vcl.Skin;
 
 type
-  TCWSHelpViewer = class(TCustomControl)
+  TCWSHelpViewer = class(TCustomControl, ICWSHelpScrollHost)
   private
+    FScrollBarsClass: TCWSHelpScrollBarsClass;
+    FScrollBars: TCWSHelpScrollBars;
     FLines: TStringList;
     FDocument: TCWSHelpDocument;
     FOwnsDocument: Boolean;
@@ -99,6 +102,11 @@ type
     procedure ApplyVclStyle;
     procedure UpdateProviderBase;
     procedure UpdateScrollBars;
+    procedure SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
+    { ICWSHelpScrollHost }
+    procedure HostScrollInfo(AVertical: Boolean; out APosition, ARange, AViewport: Single);
+    procedure ICWSHelpScrollHost.GetScrollInfo = HostScrollInfo;
+    procedure SetScrollPosition(AVertical: Boolean; APosition: Single);
     procedure SetScrollInfo(ABar: Integer; AMax, APage, APos: Integer; AEnabled: Boolean);
     procedure StartSmoothTimer;
     procedure StopSmoothTimer;
@@ -129,6 +137,7 @@ type
     procedure CreateParams(var Params: TCreateParams); override;
     procedure CreateWnd; override;
     procedure DestroyWnd; override;
+    procedure WndProc(var Message: TMessage); override;
     procedure Paint; override;
     procedure Resize; override;
     procedure Loaded; override;
@@ -205,6 +214,9 @@ type
     property CurrentMatch: Integer read FCurrentMatch;
     /// <summary>True when the control currently paints through GDI.</summary>
     function IsUsingGdi: Boolean;
+    /// <summary>Own scroll bars painted over the content; nil (default) = native
+    /// scroll bars beside it.</summary>
+    property ScrollBarsClass: TCWSHelpScrollBarsClass read FScrollBarsClass write SetScrollBarsClass;
   published
     property Lines: TStrings read GetLines write SetLines;
     property StyleSheet: TCWSHelpStyleSheet read FStyleSheet write SetStyleSheet;
@@ -297,6 +309,7 @@ end;
 
 destructor TCWSHelpViewer.Destroy;
 begin
+  FreeAndNil(FScrollBars);
   FLayout.Clear;
   FProvider.OnResolve := nil;
   FCanvas := nil;
@@ -318,7 +331,9 @@ end;
 procedure TCWSHelpViewer.CreateParams(var Params: TCreateParams);
 begin
   inherited CreateParams(Params);
-  Params.Style := Params.Style or WS_VSCROLL or WS_CLIPCHILDREN;
+  Params.Style := Params.Style or WS_CLIPCHILDREN;
+  if FScrollBarsClass = nil then
+    Params.Style := Params.Style or WS_VSCROLL;
   if FBorderStyle = bsSingle then
     Params.ExStyle := Params.ExStyle or WS_EX_CLIENTEDGE;
 end;
@@ -683,7 +698,9 @@ begin
       FLayout.Relayout(LWidth)
     else
     begin
-      UpdateScrollBars;
+      // own bars repaint themselves then, and this is called while painting
+      if FScrollBars = nil then
+        UpdateScrollBars;
       Exit;
     end;
     if LOldText = FLayout.PlainText then
@@ -901,6 +918,11 @@ var
 begin
   if not HandleAllocated or FInScrollBars then
     Exit;
+  if FScrollBars <> nil then
+  begin
+    FScrollBars.ScrollChanged;
+    Exit;
+  end;
   FInScrollBars := True;
   try
     for LPass := 1 to 2 do
@@ -922,6 +944,56 @@ begin
   finally
     FInScrollBars := False;
   end;
+end;
+
+procedure TCWSHelpViewer.SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
+begin
+  if FScrollBarsClass = AValue then
+    Exit;
+  FreeAndNil(FScrollBars);
+  FScrollBarsClass := AValue;
+  if AValue <> nil then
+    FScrollBars := AValue.CreateFor(Self, Self);
+  RecreateWnd; // with or without the native bars
+end;
+
+procedure TCWSHelpViewer.HostScrollInfo(AVertical: Boolean; out APosition, ARange,
+  AViewport: Single);
+begin
+  if AVertical then
+  begin
+    APosition := FScrollY * FCanvasScale;
+    ARange := GetMaxScrollY * FCanvasScale;
+    AViewport := ClientHeight;
+  end
+  else
+  begin
+    APosition := FScrollX * FCanvasScale;
+    ARange := GetMaxScrollX * FCanvasScale;
+    AViewport := ClientWidth;
+  end;
+end;
+
+procedure TCWSHelpViewer.SetScrollPosition(AVertical: Boolean; APosition: Single);
+begin
+  if FCanvasScale <= 0 then
+    Exit;
+  if AVertical then
+    ScrollTo(FScrollX, APosition / FCanvasScale)
+  else
+    ScrollTo(APosition / FCanvasScale, FScrollY);
+end;
+
+procedure TCWSHelpViewer.WndProc(var Message: TMessage);
+begin
+  if (FScrollBars <> nil) and not (csDestroying in ComponentState) and
+    FScrollBars.HandleMessage(Message) then
+  begin
+    if (Message.Msg = WM_MOUSEMOVE) and (FLayout.HoverLinkIndex >= 0) then
+      SetHoverLink(-1, '');
+  end
+  else
+    inherited WndProc(Message);
 end;
 
 procedure TCWSHelpViewer.ScrollTo(AX, AY: Single);
@@ -1591,6 +1663,8 @@ begin
     FRenderTarget.Clear(LColor);
     FLayout.Paint(FCanvas, RectF(FScrollX, FScrollY, FScrollX + GetViewWidth,
       FScrollY + GetViewHeight), PointF(-FScrollX, -FScrollY));
+    if FScrollBars <> nil then
+      FScrollBars.Paint(FCanvas);
   finally
     LHr := FRenderTarget.EndDraw;
     FD2DCanvas.Detach;
@@ -1622,6 +1696,8 @@ begin
   finally
     FGdiCanvas.Detach;
   end;
+  if FScrollBars <> nil then
+    FScrollBars.Paint(FBuffer.Canvas.Handle);
   BitBlt(Canvas.Handle, 0, 0, ClientWidth, ClientHeight, FBuffer.Canvas.Handle, 0, 0, SRCCOPY);
 end;
 

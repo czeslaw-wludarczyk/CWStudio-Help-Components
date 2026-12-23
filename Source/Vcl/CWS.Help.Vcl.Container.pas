@@ -19,7 +19,11 @@ unit CWS.Help.Vcl.Container;
     ContentPath   folder or .zip file (owned project); ContentFolder is an
                   alias kept for compatibility
 
-  The history stores topic, anchor and scroll position. }
+  The history stores topic, anchor and scroll position.
+
+  The toolbar and the left side are native VCL controls. A ChromePainterClass
+  (CWS.Help.Vcl.Skin) replaces how they are painted; without one nothing of that
+  is active. }
 
 interface
 
@@ -28,9 +32,12 @@ uses
   Winapi.Windows, Winapi.Messages,
   Vcl.Controls, Vcl.Forms, Vcl.Graphics, Vcl.ExtCtrls, Vcl.ComCtrls, Vcl.StdCtrls, Vcl.Buttons,
   CWS.Help.Core.Document, CWS.Help.Core.Layout, CWS.Help.Core.Project, CWS.Help.Core.Search,
-  CWS.Help.Core.Viewer, CWS.Help.Vcl.Viewer;
+  CWS.Help.Core.Viewer, CWS.Help.Vcl.Skin, CWS.Help.Vcl.Chrome, CWS.Help.Vcl.Viewer;
 
 type
+  /// <summary>Colours of the painted chrome (see ChromePalette).</summary>
+  TCWSHelpChromePalette = CWS.Help.Vcl.Chrome.TCWSHelpChromePalette;
+
   TCWSHelpContainer = class(TCustomPanel)
   private type
     THistoryEntry = record
@@ -45,25 +52,35 @@ type
   private
     FViewer: TCWSHelpViewer;
     FToolbar: TPanel;
-    FBackButton: TSpeedButton;
-    FForwardButton: TSpeedButton;
-    FHomeButton: TSpeedButton;
-    FPrevTopicButton: TSpeedButton;
-    FNextTopicButton: TSpeedButton;
+    FBackButton: TCWSHelpToolButton;
+    FForwardButton: TCWSHelpToolButton;
+    FHomeButton: TCWSHelpToolButton;
+    FPrevTopicButton: TCWSHelpToolButton;
+    FNextTopicButton: TCWSHelpToolButton;
     FCrumbs: TLabel;
-    FFindEdit: TEdit;
-    FPrevButton: TSpeedButton;
-    FNextButton: TSpeedButton;
+    FFindEdit: TCWSHelpEdit;
+    FPrevButton: TCWSHelpToolButton;
+    FNextButton: TCWSHelpToolButton;
     FCountLabel: TLabel;
     FNavPanel: TPanel;
-    FTabs: TPageControl;
-    FTreeSheet: TTabSheet;
-    FSearchSheet: TTabSheet;
-    FTree: TTreeView;
-    FQueryEdit: TEdit;
+    FTabs: TCWSHelpPageControl;
+    FTreeSheet: TCWSHelpTabSheet;
+    FSearchSheet: TCWSHelpTabSheet;
+    FTree: TCWSHelpTreeView;
+    FSearchTop: TPanel;
+    FQueryEdit: TCWSHelpEdit;
     FResultInfo: TLabel;
-    FResultList: TListBox;
+    FResultList: TCWSHelpListBox;
     FSplitter: TSplitter;
+    FScrollBarsClass: TCWSHelpScrollBarsClass;
+    FChromePainterClass: TCWSHelpChromePainterClass;
+    FChromePalette: TCWSHelpChromePalette;
+    // the following exist with a ChromePainterClass only
+    FChrome: TCWSHelpChrome;
+    FTabBar: TCWSHelpTabBar;
+    FFindFrame: TCWSHelpEditFrame;
+    FQueryFrame: TCWSHelpEditFrame;
+    FToolbarLine: TCWSHelpChromeLine;
     FNodes: TDictionary<TCWSHelpTopic, TTreeNode>;
     FHeadingNodes: TList<TTreeNode>;
     FAnchorRefs: TObjectList<TAnchorRef>;
@@ -99,7 +116,23 @@ type
     procedure SetShowToolbar(AValue: Boolean);
     function GetOutlineWidth: Integer;
     procedure SetOutlineWidth(AValue: Integer);
-    function MakeButton(const AGlyph, AHint: string; AHandler: TNotifyEvent): TSpeedButton;
+    function MakeButton(AKind: TCWSHelpChromeButton; const AGlyph, AHint: string;
+      AHandler: TNotifyEvent): TCWSHelpToolButton;
+    procedure SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
+    procedure SetChromePainterClass(AValue: TCWSHelpChromePainterClass);
+    procedure SetChromePalette(const AValue: TCWSHelpChromePalette);
+    function GetChromePainter: TCWSHelpChromePainter;
+    procedure SetButtonsChrome(AChrome: TCWSHelpChrome);
+    procedure ApplyChrome;
+    procedure ApplyNavChrome;
+    procedure RemoveChrome;
+    procedure RemoveNavChrome;
+    procedure LayoutChromeToolbar;
+    procedure LayoutSearchTop(Sender: TObject);
+    procedure SplitterPaint(Sender: TObject);
+    procedure PaintResult(ACanvas: TCanvas; AIndex: Integer; const ARect: TRect;
+      AStates: TCWSHelpChromeStates);
+    procedure TreeNodesRestored(Sender: TObject);
     procedure LayoutToolbar(Sender: TObject);
     procedure UpdateItemHeight;
     procedure UpdateButtons;
@@ -136,7 +169,7 @@ type
     procedure ResultsKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure OpenResult(AIndex: Integer);
     procedure DrawSnippet(ACanvas: TCanvas; const ARect: TRect;
-      const AResult: TCWSHelpSearchResult; AMaxLines: Integer);
+      const AResult: TCWSHelpSearchResult; AMaxLines: Integer; AMatchColor: TColor = clNone);
     procedure ViewerLinkClick(Sender: TObject; const ATarget: TCWSHelpLinkTarget;
       var AHandled: Boolean);
     procedure ViewerTopicLink(Sender: TObject; const ATopic, AAnchor: string);
@@ -198,6 +231,19 @@ type
     /// <summary>Id of the current topic ('' when none is shown).</summary>
     property CurrentTopic: string read FCurrentTopic;
     property Topic: TCWSHelpTopic read FCurrent;
+    /// <summary>Colours used with a ChromePainterClass (the native look has those of
+    /// Windows or of the VCL style). Assigning them repaints the chrome.</summary>
+    property ChromePalette: TCWSHelpChromePalette read FChromePalette write SetChromePalette;
+    /// <summary>Own scroll bars over the viewer and, with a ChromePainterClass, over
+    /// the contents tree and the search results; nil (default) = native scroll bars.</summary>
+    property ScrollBarsClass: TCWSHelpScrollBarsClass read FScrollBarsClass write SetScrollBarsClass;
+    /// <summary>Another look of the toolbar, the tabs, the edits and the rows; nil
+    /// (default) = the native one.</summary>
+    property ChromePainterClass: TCWSHelpChromePainterClass read FChromePainterClass
+      write SetChromePainterClass;
+    /// <summary>The painter in use (nil without ChromePainterClass). Assign
+    /// ChromePalette after changing its colours: that repaints the chrome.</summary>
+    property ChromePainter: TCWSHelpChromePainter read GetChromePainter;
   published
     /// <summary>The inner viewer (configure style, zoom, render mode here).</summary>
     property Viewer: TCWSHelpViewer read FViewer;
@@ -276,6 +322,7 @@ begin
   FShowOutline := True;
   FShowToolbar := True;
   FHistoryIndex := -1;
+  FChromePalette := TCWSHelpChromePalette.System;
   FHistory := TList<THistoryEntry>.Create;
   FNodes := TDictionary<TCWSHelpTopic, TTreeNode>.Create;
   FHeadingNodes := TList<TTreeNode>.Create;
@@ -291,13 +338,14 @@ begin
   FToolbar.Height := DpiPx(Self, 36);
   FToolbar.OnResize := LayoutToolbar;
 
-  FBackButton := MakeButton(GlyphBack, 'Back (Alt+Left)', BackClick);
-  FForwardButton := MakeButton(GlyphForward, 'Forward (Alt+Right)', ForwardClick);
-  FHomeButton := MakeButton(GlyphHome, 'Home', HomeClick);
-  FPrevTopicButton := MakeButton(GlyphPrevTopic, 'Previous topic', PrevTopicClick);
-  FNextTopicButton := MakeButton(GlyphNextTopic, 'Next topic', NextTopicClick);
-  FNextButton := MakeButton(GlyphDown, 'Find next (F3)', NextClick);
-  FPrevButton := MakeButton(GlyphUp, 'Find previous (Shift+F3)', PrevClick);
+  FBackButton := MakeButton(hcbBack, GlyphBack, 'Back (Alt+Left)', BackClick);
+  FForwardButton := MakeButton(hcbForward, GlyphForward, 'Forward (Alt+Right)', ForwardClick);
+  FHomeButton := MakeButton(hcbHome, GlyphHome, 'Home', HomeClick);
+  FPrevTopicButton := MakeButton(hcbPrevious, GlyphPrevTopic, 'Previous topic',
+    PrevTopicClick);
+  FNextTopicButton := MakeButton(hcbNext, GlyphNextTopic, 'Next topic', NextTopicClick);
+  FNextButton := MakeButton(hcbFindNext, GlyphDown, 'Find next (F3)', NextClick);
+  FPrevButton := MakeButton(hcbFindPrevious, GlyphUp, 'Find previous (Shift+F3)', PrevClick);
 
   FCrumbs := TLabel.Create(Self);
   FCrumbs.Name := 'Breadcrumbs';
@@ -306,10 +354,10 @@ begin
   FCrumbs.Layout := tlCenter;
   FCrumbs.EllipsisPosition := epEndEllipsis;
 
-  FFindEdit := TEdit.Create(Self);
+  FFindEdit := TCWSHelpEdit.Create(Self);
   FFindEdit.Name := 'FindEdit';
   FFindEdit.Parent := FToolbar;
-  FFindEdit.TextHint := 'Find in topic (Ctrl+F)';
+  FFindEdit.Prompt := 'Find in topic (Ctrl+F)';
   FFindEdit.OnChange := FindChange;
   FFindEdit.OnKeyDown := FindKeyDown;
   FFindEdit.OnKeyPress := FindKeyPress;
@@ -328,7 +376,7 @@ begin
   FNavPanel.ShowCaption := False;
   FNavPanel.Width := DpiPx(Self, 260);
 
-  FTabs := TPageControl.Create(Self);
+  FTabs := TCWSHelpPageControl.Create(Self);
   FTabs.Name := 'Tabs';
   FTabs.Parent := FNavPanel;
   FTabs.Align := alClient;
@@ -355,21 +403,19 @@ begin
 end;
 
 procedure TCWSHelpContainer.BuildNavTabs;
-var
-  LTop: TPanel;
 begin
   FNavBuilt := True;
-  FTreeSheet := TTabSheet.Create(Self);
+  FTreeSheet := TCWSHelpTabSheet.Create(Self);
   FTreeSheet.Name := 'ContentsSheet';
   FTreeSheet.PageControl := FTabs;
   FTreeSheet.Caption := 'Contents';
 
-  FSearchSheet := TTabSheet.Create(Self);
+  FSearchSheet := TCWSHelpTabSheet.Create(Self);
   FSearchSheet.Name := 'SearchSheet';
   FSearchSheet.PageControl := FTabs;
   FSearchSheet.Caption := 'Search';
 
-  FTree := TTreeView.Create(Self);
+  FTree := TCWSHelpTreeView.Create(Self);
   FTree.Name := 'Tree';
   FTree.Parent := FTreeSheet;
   FTree.Align := alClient;
@@ -379,23 +425,25 @@ begin
   FTree.RowSelect := True;
   FTree.BorderStyle := bsNone;
   FTree.OnChange := TreeChange;
+  FTree.DetailClass := TAnchorRef;
+  FTree.OnNodesRestored := TreeNodesRestored;
 
-  LTop := TPanel.Create(Self);
-  LTop.Name := 'SearchTop';
-  LTop.Parent := FSearchSheet;
-  LTop.Align := alTop;
-  LTop.BevelOuter := bvNone;
-  LTop.ShowCaption := False;
-  LTop.ParentBackground := False;
-  LTop.Height := DpiPx(Self, 30);
+  FSearchTop := TPanel.Create(Self);
+  FSearchTop.Name := 'SearchTop';
+  FSearchTop.Parent := FSearchSheet;
+  FSearchTop.Align := alTop;
+  FSearchTop.BevelOuter := bvNone;
+  FSearchTop.ShowCaption := False;
+  FSearchTop.ParentBackground := False;
+  FSearchTop.Height := DpiPx(Self, 30);
 
-  FQueryEdit := TEdit.Create(Self);
+  FQueryEdit := TCWSHelpEdit.Create(Self);
   FQueryEdit.Name := 'QueryEdit';
-  FQueryEdit.Parent := LTop;
+  FQueryEdit.Parent := FSearchTop;
   FQueryEdit.Align := alClient;
   FQueryEdit.AlignWithMargins := True;
   FQueryEdit.Margins.SetBounds(2, 2, 2, 2);
-  FQueryEdit.TextHint := 'Search all topics';
+  FQueryEdit.Prompt := 'Search all topics';
   FQueryEdit.OnChange := QueryChange;
   FQueryEdit.OnKeyDown := QueryKeyDown;
   FQueryEdit.OnKeyPress := QueryKeyPress;
@@ -408,7 +456,7 @@ begin
   FResultInfo.Margins.SetBounds(6, 2, 2, 2);
   FResultInfo.Caption := '';
 
-  FResultList := TListBox.Create(Self);
+  FResultList := TCWSHelpListBox.Create(Self);
   FResultList.Name := 'Results';
   FResultList.Parent := FSearchSheet;
   FResultList.Align := alClient;
@@ -418,7 +466,9 @@ begin
   FResultList.OnDrawItem := ResultsDrawItem;
   FResultList.OnClick := ResultsClick;
   FResultList.OnKeyDown := ResultsKeyDown;
+  FResultList.OnPaintRow := PaintResult;
   UpdateItemHeight;
+  ApplyNavChrome;
 end;
 
 procedure TCWSHelpContainer.SetParent(AParent: TWinControl);
@@ -448,13 +498,17 @@ begin
     FViewer.OnKeyDown := nil;
   end;
   if FTree <> nil then
+  begin
     FTree.OnChange := nil;
+    FTree.OnNodesRestored := nil;
+  end;
   ReleaseProject;
   FHistory.Free;
   FNodes.Free;
   FHeadingNodes.Free;
   FAnchorRefs.Free;
-  inherited;
+  inherited; // destroys the controls that use FChrome
+  FChrome.Free;
 end;
 
 procedure TCWSHelpContainer.HookViewer;
@@ -467,11 +521,12 @@ begin
   FViewer.OnKeyDown := ViewerKeyDown;
 end;
 
-function TCWSHelpContainer.MakeButton(const AGlyph, AHint: string;
-  AHandler: TNotifyEvent): TSpeedButton;
+function TCWSHelpContainer.MakeButton(AKind: TCWSHelpChromeButton; const AGlyph, AHint: string;
+  AHandler: TNotifyEvent): TCWSHelpToolButton;
 begin
-  Result := TSpeedButton.Create(Self);
+  Result := TCWSHelpToolButton.Create(Self);
   Result.Parent := FToolbar;
+  Result.Kind := AKind;
   Result.Flat := True;
   Result.Caption := AGlyph;
   Result.Font.Name := IconFont;
@@ -502,6 +557,7 @@ begin
   inherited ChangeScale(M, D, isDpiChange);
   LayoutToolbar(nil);
   UpdateItemHeight;
+  ApplyChrome;
 end;
 
 { Layout }
@@ -512,6 +568,11 @@ var
 begin
   if (FToolbar = nil) or (FCountLabel = nil) then
     Exit;
+  if FChrome <> nil then
+  begin
+    LayoutChromeToolbar;
+    Exit;
+  end;
   LGap := DpiPx(Self, 4);
   LHeight := FToolbar.Height;
   LButton := Max(DpiPx(Self, 28), LHeight - 2 * LGap);
@@ -541,6 +602,285 @@ begin
   FCrumbs.SetBounds(LLeft, 0, Max(0, LCrumbRight - LLeft), LHeight);
 end;
 
+procedure TCWSHelpContainer.LayoutChromeToolbar;
+var
+  LPad, LButton, LHeight, LTop, LLeft, LRight, LWidth, LCount: Integer;
+
+  procedure PlaceButton(AButton: TCWSHelpToolButton; AGap: Integer);
+  begin
+    AButton.SetBounds(LLeft, LTop, LButton, LHeight);
+    Inc(LLeft, LButton + AGap);
+  end;
+
+begin
+  LPad := FChrome.Px(FChrome.Metrics.ToolbarPadding);
+  LButton := FChrome.Px(FChrome.Metrics.ButtonWidth);
+  LHeight := FChrome.Px(FChrome.Metrics.ControlHeight);
+  LTop := LPad;
+  LLeft := LPad;
+  PlaceButton(FBackButton, 0);
+  PlaceButton(FForwardButton, 0);
+  PlaceButton(FHomeButton, LPad);
+  PlaceButton(FPrevTopicButton, 0);
+  PlaceButton(FNextTopicButton, LPad);
+
+  LRight := FToolbar.Width - LPad;
+  FNextButton.SetBounds(LRight - LButton, LTop, LButton, LHeight);
+  FPrevButton.SetBounds(FNextButton.Left - LButton, LTop, LButton, LHeight);
+  LRight := FPrevButton.Left - LPad div 2;
+  LCount := FChrome.Px(64);
+  LWidth := Min(FChrome.Px(190), Max(FChrome.Px(100), (LRight - LLeft - LCount) div 2));
+  if FFindFrame <> nil then
+    FFindFrame.SetBounds(LRight - LWidth, LTop, LWidth, LHeight);
+  FCountLabel.Alignment := taRightJustify;
+  FCountLabel.SetBounds(LRight - LWidth - LPad - LCount, LTop, LCount, LHeight);
+  FCrumbs.SetBounds(LLeft, LTop, Max(0, FCountLabel.Left - LPad - LLeft), LHeight);
+end;
+
+{ Painted chrome }
+
+function TCWSHelpContainer.GetChromePainter: TCWSHelpChromePainter;
+begin
+  Result := nil;
+  if FChrome <> nil then
+    Result := FChrome.Painter;
+end;
+
+procedure TCWSHelpContainer.SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
+begin
+  if FScrollBarsClass = AValue then
+    Exit;
+  FScrollBarsClass := AValue;
+  FViewer.ScrollBarsClass := AValue;
+  ApplyChrome;
+end;
+
+procedure TCWSHelpContainer.SetChromePainterClass(AValue: TCWSHelpChromePainterClass);
+begin
+  if FChromePainterClass = AValue then
+    Exit;
+  RemoveChrome;
+  FChromePainterClass := AValue;
+  if AValue <> nil then
+  begin
+    FChrome := TCWSHelpChrome.Create(AValue, FChromePalette);
+    ApplyChrome;
+  end;
+end;
+
+procedure TCWSHelpContainer.SetChromePalette(const AValue: TCWSHelpChromePalette);
+begin
+  FChromePalette := AValue;
+  if FChrome <> nil then
+  begin
+    FChrome.Palette := AValue;
+    ApplyChrome;
+  end;
+end;
+
+procedure TCWSHelpContainer.SetButtonsChrome(AChrome: TCWSHelpChrome);
+begin
+  FBackButton.Chrome := AChrome;
+  FForwardButton.Chrome := AChrome;
+  FHomeButton.Chrome := AChrome;
+  FPrevTopicButton.Chrome := AChrome;
+  FNextTopicButton.Chrome := AChrome;
+  FPrevButton.Chrome := AChrome;
+  FNextButton.Chrome := AChrome;
+end;
+
+/// <summary>Sizes, fonts and colours of the painted chrome (idempotent; does nothing
+/// without a painter).</summary>
+procedure TCWSHelpContainer.ApplyChrome;
+begin
+  if (FChrome = nil) or FDestroying then
+    Exit;
+  FChrome.Update(CurrentPPI);
+  FToolbar.StyleElements := [];
+  FToolbar.DoubleBuffered := True;
+  FToolbar.Color := FChrome.Palette.Panel;
+  SetButtonsChrome(FChrome);
+  FCrumbs.StyleElements := [];
+  FChrome.SetFont(FCrumbs.Font, True, FChrome.Palette.TextDim);
+  FCountLabel.StyleElements := [];
+  FChrome.SetFont(FCountLabel.Font, True, FChrome.Palette.TextDim);
+  if FFindFrame = nil then
+    FFindFrame := TCWSHelpEditFrame.CreateFor(FFindEdit, hceFind, FChrome);
+  if FToolbarLine = nil then
+  begin
+    FToolbarLine := TCWSHelpChromeLine.Create(Self);
+    FToolbarLine.Parent := FToolbar;
+    FToolbarLine.Align := alBottom;
+  end;
+  FToolbarLine.Height := Max(1, FChrome.Px(1));
+  FToolbarLine.Color := FChrome.Palette.Border;
+  FToolbar.Height := FChrome.Px(FChrome.Metrics.ControlHeight) +
+    2 * FChrome.Px(FChrome.Metrics.ToolbarPadding) + FToolbarLine.Height;
+  LayoutToolbar(nil);
+  FFindFrame.ApplyChrome;
+
+  FNavPanel.StyleElements := [];
+  FNavPanel.ParentBackground := False;
+  FNavPanel.Color := FChrome.Palette.Panel;
+  FSplitter.OnPaint := SplitterPaint;
+  FSplitter.Invalidate;
+  FToolbar.Invalidate;
+  ApplyNavChrome;
+end;
+
+/// <summary>The part of ApplyChrome for the controls of BuildNavTabs.</summary>
+procedure TCWSHelpContainer.ApplyNavChrome;
+begin
+  if (FChrome = nil) or not FNavBuilt then
+    Exit;
+  if FTabBar = nil then
+  begin
+    FTabBar := TCWSHelpTabBar.CreateFor(FTabs, FChrome);
+    FTabBar.Parent := FNavPanel;
+    FTabBar.Align := alTop;
+    FTabBar.TabOrder := 0;
+  end;
+  FTabBar.Height := FChrome.Px(FChrome.Metrics.TabBarHeight);
+  FTabBar.Invalidate;
+  FTabs.Chrome := FChrome;
+  FTree.SetChrome(FChrome, FScrollBarsClass);
+
+  FSearchTop.StyleElements := [];
+  FSearchTop.DoubleBuffered := True;
+  FSearchTop.Color := FChrome.Palette.Panel;
+  if FQueryFrame = nil then
+  begin
+    FQueryEdit.Align := alNone;
+    FQueryFrame := TCWSHelpEditFrame.CreateFor(FQueryEdit, hceSearch, FChrome);
+  end;
+  FSearchTop.OnResize := LayoutSearchTop;
+  FSearchTop.Height := FChrome.Px(FChrome.Metrics.ControlHeight) + FChrome.Px(8) + FChrome.Px(4);
+  LayoutSearchTop(nil);
+  FQueryFrame.ApplyChrome;
+  FResultInfo.StyleElements := [];
+  FChrome.SetFont(FResultInfo.Font, True, FChrome.Palette.TextDim);
+  FResultInfo.Margins.SetBounds(FChrome.Px(10), FChrome.Px(4), FChrome.Px(4), FChrome.Px(4));
+  FResultInfo.Top := FSearchTop.Height; // below the edit
+  FResultList.SetChrome(FChrome, FScrollBarsClass);
+  UpdateItemHeight;
+  FSearchSheet.Invalidate;
+end;
+
+/// <summary>Back to the native controls as the constructor made them.</summary>
+procedure TCWSHelpContainer.RemoveChrome;
+const
+  AllElements = [seFont, seClient, seBorder];
+begin
+  if FChrome = nil then
+    Exit;
+  RemoveNavChrome;
+  SetButtonsChrome(nil);
+  FreeAndNil(FFindFrame);
+  FreeAndNil(FToolbarLine);
+  FToolbar.StyleElements := AllElements;
+  FToolbar.ParentDoubleBuffered := True;
+  FToolbar.Color := clBtnFace;
+  FCrumbs.StyleElements := AllElements;
+  FCrumbs.ParentFont := True;
+  FCountLabel.StyleElements := AllElements;
+  FCountLabel.ParentFont := True;
+  FNavPanel.StyleElements := AllElements;
+  FNavPanel.Color := clBtnFace;
+  FNavPanel.ParentBackground := True;
+  FSplitter.OnPaint := nil;
+  FreeAndNil(FChrome);
+  FToolbar.Height := DpiPx(Self, 36);
+  LayoutToolbar(nil);
+  UpdateItemHeight;
+  Invalidate;
+end;
+
+procedure TCWSHelpContainer.RemoveNavChrome;
+const
+  AllElements = [seFont, seClient, seBorder];
+begin
+  if not FNavBuilt then
+    Exit;
+  FreeAndNil(FTabBar);
+  FTabs.Chrome := nil;
+  FTree.SetChrome(nil, nil);
+  FreeAndNil(FQueryFrame);
+  FSearchTop.OnResize := nil;
+  FSearchTop.StyleElements := AllElements;
+  FSearchTop.ParentDoubleBuffered := True;
+  FSearchTop.Color := clBtnFace;
+  FSearchTop.Height := DpiPx(Self, 30);
+  FQueryEdit.Align := alClient;
+  FResultInfo.StyleElements := AllElements;
+  FResultInfo.ParentFont := True;
+  FResultInfo.Margins.SetBounds(DpiPx(Self, 6), DpiPx(Self, 2), DpiPx(Self, 2), DpiPx(Self, 2));
+  FResultInfo.Top := -1; // above the edit
+  FResultList.SetChrome(nil, nil);
+end;
+
+procedure TCWSHelpContainer.LayoutSearchTop(Sender: TObject);
+var
+  LPad: Integer;
+begin
+  if FQueryFrame = nil then
+    Exit;
+  LPad := FChrome.Px(8);
+  FQueryFrame.SetBounds(LPad, LPad, Max(0, FSearchTop.Width - LPad - FChrome.Px(4)),
+    FChrome.Px(FChrome.Metrics.ControlHeight));
+end;
+
+procedure TCWSHelpContainer.SplitterPaint(Sender: TObject);
+var
+  LRect: TRect;
+begin
+  LRect := FSplitter.ClientRect;
+  FSplitter.Canvas.Brush.Style := bsSolid;
+  FSplitter.Canvas.Brush.Color := FChrome.Palette.Panel;
+  FSplitter.Canvas.FillRect(LRect);
+  LRect.Left := LRect.Right - Max(1, FChrome.Px(1));
+  FSplitter.Canvas.Brush.Color := FChrome.Palette.Border;
+  FSplitter.Canvas.FillRect(LRect);
+end;
+
+procedure TCWSHelpContainer.PaintResult(ACanvas: TCanvas; AIndex: Integer; const ARect: TRect;
+  AStates: TCWSHelpChromeStates);
+var
+  LResult: TCWSHelpSearchResult;
+  LRect: TRect;
+begin
+  FChrome.Painter.PaintRow(ACanvas, ARect, AStates);
+  if (AIndex < 0) or (AIndex >= Length(FResults)) then
+    Exit;
+  LResult := FResults[AIndex];
+  LRect := ARect;
+  Inc(LRect.Left, FChrome.Px(16));
+  Dec(LRect.Right, FChrome.Px(16));
+  Inc(LRect.Top, FChrome.Px(8));
+  ACanvas.Brush.Style := bsClear;
+
+  LRect.Height := FChrome.Px(20);
+  FChrome.SetFont(ACanvas.Font, False, FChrome.Palette.Text);
+  ACanvas.Font.Style := [fsBold];
+  DrawText(ACanvas.Handle, PChar(LResult.Topic.Title), -1, LRect,
+    DT_SINGLELINE or DT_VCENTER or DT_NOPREFIX or DT_END_ELLIPSIS);
+  LRect.Top := LRect.Bottom;
+
+  if LResult.Heading <> '' then
+  begin
+    LRect.Height := FChrome.Px(17);
+    FChrome.SetFont(ACanvas.Font, True, FChrome.Palette.Accent);
+    DrawText(ACanvas.Handle, PChar(LResult.Heading), -1, LRect,
+      DT_SINGLELINE or DT_VCENTER or DT_NOPREFIX or DT_END_ELLIPSIS);
+    LRect.Top := LRect.Bottom;
+  end;
+
+  LRect.Bottom := ARect.Bottom - FChrome.Px(4);
+  FChrome.SetFont(ACanvas.Font, True, FChrome.Palette.TextDim);
+  DrawSnippet(ACanvas, LRect, LResult, 2, FChrome.Palette.Accent);
+end;
+
+{ Layout of the native controls }
+
 procedure TCWSHelpContainer.UpdateItemHeight;
 var
   LCanvas: TCanvas;
@@ -548,6 +888,13 @@ var
 begin
   if FResultList = nil then
     Exit;
+  if FChrome <> nil then
+  begin
+    LHeight := FChrome.Px(FChrome.Metrics.ResultHeight);
+    if FResultList.ItemHeight <> LHeight then
+      FResultList.ItemHeight := LHeight;
+    Exit;
+  end;
   LCanvas := FResultList.Canvas;
   LCanvas.Font.Assign(FResultList.Font);
   LHeight := LCanvas.TextHeight('Ag');
@@ -841,6 +1188,8 @@ var
 begin
   if FUpdatingTree then
     Exit;
+  if FNodes.Count > 0 then
+    FTree.HandleNeeded; // a window that is created again replaces the nodes
   FUpdatingTree := True;
   FTree.Items.BeginUpdate;
   try
@@ -898,6 +1247,26 @@ begin
       GoTopic(TCWSHelpTopic(LObject))
     else
       Node.Expanded := not Node.Expanded;
+  end;
+end;
+
+/// <summary>The window of the tree was created again: its node objects are new.</summary>
+procedure TCWSHelpContainer.TreeNodesRestored(Sender: TObject);
+var
+  LNode: TTreeNode;
+  LObject: TObject;
+begin
+  FNodes.Clear;
+  FHeadingNodes.Clear;
+  LNode := FTree.Items.GetFirstNode;
+  while LNode <> nil do
+  begin
+    LObject := TObject(LNode.Data);
+    if LObject is TCWSHelpTopic then
+      FNodes.AddOrSetValue(TCWSHelpTopic(LObject), LNode)
+    else if LObject is TAnchorRef then
+      FHeadingNodes.Add(LNode);
+    LNode := LNode.GetNext;
   end;
 end;
 
@@ -1278,6 +1647,8 @@ begin
   if not FNavBuilt then
     Exit;
   FTabs.ActivePage := FTreeSheet;
+  if FTabBar <> nil then
+    FTabBar.Invalidate;
 end;
 
 procedure TCWSHelpContainer.ShowSearchTab(const AText: string);
@@ -1287,6 +1658,8 @@ begin
   if not FShowOutline then
     ShowOutline := True;
   FTabs.ActivePage := FSearchSheet;
+  if FTabBar <> nil then
+    FTabBar.Invalidate;
   if AText <> '' then
     FQueryEdit.Text := AText;
   if FQueryEdit.CanFocus then
@@ -1404,10 +1777,11 @@ begin
 end;
 
 procedure TCWSHelpContainer.DrawSnippet(ACanvas: TCanvas; const ARect: TRect;
-  const AResult: TCWSHelpSearchResult; AMaxLines: Integer);
+  const AResult: TCWSHelpSearchResult; AMaxLines: Integer; AMatchColor: TColor);
 var
   LText: string;
-  LPos, LAtomEnd, LRunEnd, LX, LY, LLine, LLineHeight, LSpace, LWidth, LIndex: Integer;
+  LColor: TColor;
+  LPos, LAtomEnd, LRunEnd, LX, LY, LLine, LLineHeight, LSpace, LWidth, LIndex, LRight: Integer;
   LBold: Boolean;
 
   function IsSpace(AIndex: Integer): Boolean;
@@ -1455,6 +1829,7 @@ var
 begin
   LText := AResult.Snippet;
   LText := LText.Replace(#13, ' ').Replace(#10, ' ').Replace(#9, ' ');
+  LColor := ACanvas.Font.Color;
   ACanvas.Font.Style := [];
   LLineHeight := ACanvas.TextHeight('Ag');
   LSpace := ACanvas.TextWidth(' ');
@@ -1478,11 +1853,15 @@ begin
       while (LAtomEnd <= Length(LText)) and not IsSpace(LAtomEnd) do
         Inc(LAtomEnd);
       LWidth := AtomWidth(LPos, LAtomEnd);
-      if (LX + LWidth > ARect.Right) and (LX > ARect.Left) then
+      LRight := ARect.Right;
+      if (AMatchColor <> clNone) and (LLine >= AMaxLines) and (LAtomEnd <= Length(LText)) then
+        Dec(LRight, ACanvas.TextWidth(Ellipsis)); // the native look paints it over the text
+      if (LX + LWidth > LRight) and (LX > ARect.Left) then
       begin
         if LLine >= AMaxLines then
         begin
           ACanvas.Font.Style := [];
+          ACanvas.Font.Color := LColor;
           ACanvas.TextOut(Min(LX, ARect.Right - ACanvas.TextWidth(Ellipsis)), LY, Ellipsis);
           Exit;
         end;
@@ -1498,6 +1877,8 @@ begin
         while (LRunEnd < LAtomEnd) and (IsBold(LRunEnd) = LBold) do
           Inc(LRunEnd);
         LWidth := RunWidth(LIndex, LRunEnd, LBold);
+        if AMatchColor <> clNone then
+          ACanvas.Font.Color := IfThen(LBold, AMatchColor, LColor);
         ACanvas.TextOut(LX, LY, Copy(LText, LIndex, LRunEnd - LIndex));
         Inc(LX, LWidth);
         LIndex := LRunEnd;

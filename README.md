@@ -25,11 +25,12 @@ and demo applications for both frameworks.
 ```
 Source\Core      framework independent engine (RTL only)          CWS.Help.Core.*
 Source\Vcl       VCL adapter: canvas, viewer, container, help form/manager, Reg
+Source\Vcl\Fluent Fluent look of the VCL controls (needs the CWStudio Components Library)
 Source\Fmx       FMX adapter: canvas, viewer, container, help form/manager, platform, Reg
 Source\Fmx\WinUI WinUI 3 look of the FMX controls (needs the CWStudio FMX Components Library)
-Packages         CWSHelpCore / CWSHelpVcl / CWSHelpFmx / CWSHelpFmxWinUI (runtime), dclCWSHelpVcl / dclCWSHelpFmx (design-time)
+Packages         CWSHelpCore / CWSHelpVcl / CWSHelpFmx / CWSHelpVclFluent / CWSHelpFmxWinUI (runtime), dclCWSHelpVcl / dclCWSHelpFmx (design-time)
 Tests            console test runner for the Core (CWSHelpCoreTests.dpr, no DUnitX)
-Samples          Content\ (sample help project), HelpPack.zip (generated), VclDemo\, FmxDemo\, FmxWinUIDemo\
+Samples          Content\ (sample help project), HelpPack.zip (generated), VclDemo\, VclFluentDemo\, FmxDemo\, FmxWinUIDemo\
 build*.bat       build scripts; output goes to build\<platform>
 ```
 
@@ -474,6 +475,7 @@ smooth wheel scrolling, keyboard navigation, selection, copy, zoom and search.
 | Navigation | `ScrollToAnchor`, `ScrollToTop`, `ScrollTo(X, Y)`, `ScrollBy(DX, DY)`, `ScrollX`, `ScrollY`: logical pixels, independent of the zoom |
 | Search | `FindText(Text, Options)` returns the match count, `FindTextFromAnchor`, `FindNext`, `FindPrevious`, `ClearFind`, `MatchCount`, `CurrentMatch` |
 | Other | `SelectAll`, `ClearSelection`, `CopyToClipboard`, `SelectedText`, `InvalidateLayout`, `Document`, `Project`, `Topic`, `ContentWidth`, `ContentHeight` |
+| `ScrollBarsClass` | own scroll bars painted over the content (`CWS.Help.Vcl.Skin`); nil = native ones (public, not published) |
 
 ### TCWSHelpContainer (`CWS.Help.Vcl.Container`, `TCustomPanel`)
 
@@ -493,6 +495,7 @@ anchor and scroll position.
 | `FocusSearch`, `ShowSearchTab(Text)`, `ShowContentsTab`, `OpenSearchResult(Index)`, `SearchResultCount` | |
 | `Reload`, `RefreshProject` | load the content again; update the view after changing an external project |
 | Events | `OnLinkClick`, `OnTopicLink(Topic, Anchor, var Handled)` (before the container navigates), `OnAppLink`, `OnResolveImage`, `OnTopicChange(Sender, Topic)` |
+| `ChromePainterClass`, `ChromePalette`, `ChromePainter`, `ScrollBarsClass` | another look of the toolbar, tabs, edits, tree and results (`CWS.Help.Vcl.Skin`); nil = native look, which does not use `ChromePalette` (public, not published) |
 
 ### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Vcl.HelpForm`)
 
@@ -512,6 +515,57 @@ hosting a `TCWSHelpContainer` (`TCWSHelpForm.Instance.Container`).
 | `Active` | loads the project and registers the viewer; `Project` is nil while inactive |
 | `ShowHelp`, `ShowTopic(Ref)`, `ShowContext(Ctx)`, `ShowSearch(Text)`, `ShowHelpFor(Control)` | return False when nothing was shown (inactive, no content, unknown topic); `ShowHelpFor` walks up the parent chain to the first `HelpContext` / `HelpKeyword`, else calls `ShowHelp` |
 | `HideHelp` | |
+| `OnApplyStyle(Sender, Form)` | after `StylePreset` or the VCL style was loaded into the help window: apply own colours to `Form.Container` (public, not published) |
+| `FormClass` | class of the help window, a descendant of `TCWSHelpForm` that overrides `Create` (public, not published). A shared window of another class is freed and created again, so do not change it in an event of that window |
+
+### Fluent look (`CWS.Help.Vcl.Fluent`)
+
+Optional: gives the VCL controls the WinUI 3 / Fluent look in the colours of the **CWStudio
+Components Library** (VCL; a separate product, units `CWSFluentColors` and `CWSFluentColorsMulti`).
+Only the units in `Source\Vcl\Fluent` and the package `CWSHelpVclFluent` need the library.
+
+```pascal
+uses CWS.Help.Vcl.Fluent;
+
+TCWSHelpFluentSkin.Attach(HelpContainer);  // embedded help
+TCWSHelpFluentSkin.Attach(HelpViewer);     // a viewer without container
+TCWSHelpFluentSkin.Attach(HelpManager);    // the F1 window
+```
+
+`Attach` returns the skin, which is owned by the control and freed with it; a second call returns
+the same one. Without a skin nothing changes, and freeing the skin brings the native look back.
+
+* **Viewer**: the text sizes, spacing and callouts of the FMX WinUI look, and thin scroll bars over
+  the content that expand under the pointer (`ScrollBarsClass`).
+* **Container**: icon buttons, text boxes with an accent line when focused, tabs with an accent
+  pill, rounded rows in the contents tree (topics and headings) and the search results
+  (`ChromePainterClass`). They are still the native edits, tree and list, so keyboard, input
+  methods and focus work as before; only the painting is replaced.
+* **F1 window**: `Attach` sets `FormClass` of the manager to `TCWSHelpFluentForm`. It keeps the
+  native frame and gives the caption the colour of the toolbar (Windows 11; dark or light only on
+  Windows 10). There is no Mica: the GDI controls below the caption are opaque, so it would show in
+  the caption alone.
+
+**Theme and accent changes** need no code. Apply the theme as for the other controls of the
+library (`FluentApplyTheme`, `FluentSetDarkMode`, `FluentApplySystemTheme`); the help follows
+within 250 ms. `TCWSHelpFluentSkin.Refresh` applies a change at once. The callbacks
+`FluentOnThemeChange` and `FluentOnSystemThemeChange` are never used by the skin, they stay free for
+the application: it registers a listener of its own with `CWSFluentColorsMulti` and compares the
+variables it uses four times a second (one timer for all skins, only while there is one).
+
+* The two colour units of the library are independent. The skin takes `CWSFluentColorsMulti` once a
+  theme was applied to it, otherwise `CWSFluentColors`; if an application changes both, the one that
+  changed last. `TCWSHelpFluentSkin.ColorSource` fixes the choice.
+* The library has no accent setting. For an accent of your own assign `flCompoundBrandBackground`,
+  `flCompoundBrandStroke`, `flBrandForegroundLink` and `flBrandForegroundLinkHover` after each
+  `FluentApplyTheme`, which resets them.
+* A theme change rewrites the **whole style sheet** and `ChromePalette`. Put your own changes in
+  `OnThemeApplied` of the skin, which also fires when it is assigned.
+* With a VCL style the skin wins: `Attach` switches `Viewer.FollowVclStyle` off (freeing the skin
+  restores it), and `FollowVclStyle` and `StylePreset` of a skinned manager have no effect.
+
+Applications that use the library must show the text
+"Uses CWStudio components by Czesław Włudarczyk".
 
 ## FMX components
 
@@ -665,7 +719,10 @@ expanded under the pointer. Applications that use the library must show the text
 | Back end | `RenderMode`: Direct2D (DirectWrite) or GDI; `IsUsingGdi` | one FMX canvas |
 | Viewer border | `BorderStyle` | n/a |
 | Viewer extras | | `GetHeadings`, `OnStyleSheetChanged` |
-| Container chrome | native VCL controls (`TTreeView`, `TPageControl`, ...) | own painted chrome, `ChromeTheme`, `ChromePalette` |
+| Container chrome | native VCL controls (`TTreeView`, `TPageControl`, ...); `ChromePalette` is used with a `ChromePainterClass` only | own painted chrome, `ChromeTheme`, `ChromePalette` |
+| Skin classes (`CWS.Help.Vcl.Skin`, `CWS.Help.Fmx.Skin`) | scroll bars are an object that paints into the scrolled window; painter with `TCanvas`, device pixels and `PPI` | scroll bars are a control; painter with the FMX canvas and logical pixels |
+| Optional look | `TCWSHelpFluentSkin` (CWStudio Components Library) | `TCWSHelpWinUISkin` (CWStudio FMX Components Library) |
+| Constructor that a `FormClass` overrides | `Create` | `CreateNew` |
 | Contents tree | topics and the H2 / H3 headings of the current topic | topics |
 | Container loads its content | when it has a parent | when `ContentPath`, `ResourceName` or `Project` is set |
 | F1 | `System.HelpIntfs`: `WM_HELP` -> `Application.HelpContext` (handled by the VCL) | manager hooks the forms' `OnKeyDown` (chained); `HandleF1`, `HookForm`, `UnhookForm` |
@@ -705,9 +762,10 @@ You need Delphi 13 (Studio 37.0); the scripts call
 
 | Script | What it does | Output |
 |---|---|---|
-| `build_all.bat` | runs `build.bat`, `build_vcl.bat`, `build_fmx.bat` and `build_fmx_winui.bat` in turn, stops at the first failure | |
+| `build_all.bat` | runs `build.bat`, `build_vcl.bat`, `build_vcl_fluent.bat`, `build_fmx.bat` and `build_fmx_winui.bat` in turn, stops at the first failure | |
 | `build.bat` | Core package + tests (details below) | `build\Win32`, `build\Win64`, `build\Linux64`, `build\OSXARM64` |
 | `build_vcl.bat` | `CWSHelpCore`, `CWSHelpVcl`, `dclCWSHelpVcl` packages and `VclDemo` for Win32 and Win64 | `build\Win32`, `build\Win64` (packages in `pkg`) |
+| `build_vcl_fluent.bat` | the packages with `CWSHelpVclFluent`, and `VclFluentDemo`, for Win32 and Win64. The library is searched in `%CWSVCL_LIB%`, by default in `C:\Projekty\CWStudio-Components-Library`; without it the script prints a note and succeeds | `build\VclFluent\<platform>` |
 | `build_fmx.bat` | `CWSHelpCore`, `CWSHelpFmx` packages and `FmxDemo` for Win32 and Win64, `dclCWSHelpFmx` (Win32), FMX units for Linux64 and macOS ARM64 (compile only) | `build\Fmx\<platform>` |
 | `build_fmx_winui.bat` | the packages with `CWSHelpFmxWinUI`, and `FmxWinUIDemo`, for Win32 and Win64; the unit for macOS ARM64 (compile only). The library is searched in `%CWSFMX_LIB%`, by default in the CatalogRepository of the current user; without it the script prints a note and succeeds | `build\FmxWinUI\<platform>` |
 
@@ -760,6 +818,7 @@ example `build\Win32\CWSHelpCoreTests.exe Search.`. The exit code is the number 
 Build with `build_vcl.bat` / `build_fmx.bat` (or `build_all.bat`), then run:
 
 * `build\Win32\VclDemo.exe` and `build\Win64\VclDemo.exe` (VCL)
+* `build\VclFluent\Win32\VclFluentDemo.exe` and `build\VclFluent\Win64\VclFluentDemo.exe` (VCL, Fluent look; `build_vcl_fluent.bat`)
 * `build\Fmx\Win32\FmxDemo.exe` and `build\Fmx\Win64\FmxDemo.exe` (FMX)
 * `build\FmxWinUI\Win32\FmxWinUIDemo.exe` and `build\FmxWinUI\Win64\FmxWinUIDemo.exe` (FMX, WinUI 3 look; `build_fmx_winui.bat`)
 
@@ -781,15 +840,19 @@ mode and zoom. Debug builds report memory leaks on exit.
 | `-zoom=N` | zoom in percent |
 | `-search=text`, `-open=N` | run a search on the Search tab, open result `N` |
 | `-helpsearch=text` | open the help window on the Search tab |
-| `-f1=N`, `-f1=Name` | focus the control with `HelpContext = N` or with that name (not in FmxWinUIDemo) and press F1 |
+| `-f1=N`, `-f1=Name` | focus the control with `HelpContext = N` or with that name (not in FmxWinUIDemo and VclFluentDemo) and press F1 |
 | `-autoclose=ms` | close the demo after a delay (for automated runs) |
-| `-light`, `-accent=RRGGBB` | FmxWinUIDemo only: light theme, accent colour of the application (without `-dark` / `-light` it follows Windows) |
-| `-gdi` | VclDemo only: force the GDI render mode |
+| `-light`, `-accent=RRGGBB` | FmxWinUIDemo and VclFluentDemo: light theme, accent colour of the application (without `-dark` / `-light` it follows Windows) |
+| `-gdi` | VclDemo and VclFluentDemo: force the GDI render mode |
+| `-focusfind`, `-nooutline`, `-notoolbar`, `-scale=N`, `-toggle=ms` | VclFluentDemo only: focus the find box, hide the left panel or the toolbar, scale the controls to `N` percent, switch between light and dark at that interval |
 | `-appctx=N` | VclDemo only: call `Application.HelpContext(N)` |
 
 ## Known limitations / TODO
 
-* **VCL**: scroll bars are not skinned when a custom VCL style is active (native bars are used).
+* **VCL**: scroll bars are not skinned when a custom VCL style is active (native bars are used; the
+  Fluent look has its own).
+* **Fluent look**: headings are bold and there are no hover animations, as in the WinUI look. Rows of the
+  tree and the results scroll by whole rows. The context menus and hints stay native.
 * **VCL**: the GDI render mode has no anti-aliased rounded shapes (rounded corners, borders).
 * **FMX**: the default scroll bars stay light in a dark chrome (the WinUI look has its own).
 * **WinUI look**: headings are bold (the style sheet has no semi-bold); hover and selection change at
