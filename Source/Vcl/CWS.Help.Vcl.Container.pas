@@ -130,6 +130,9 @@ type
     procedure LayoutChromeToolbar;
     procedure LayoutSearchTop(Sender: TObject);
     procedure SplitterPaint(Sender: TObject);
+    procedure SplitterMoved(Sender: TObject);
+    procedure RepaintNow;
+    procedure WMEraseBkgnd(var Message: TWMEraseBkgnd); message WM_ERASEBKGND;
     procedure PaintResult(ACanvas: TCanvas; AIndex: Integer; const ARect: TRect;
       AStates: TCWSHelpChromeStates);
     procedure TreeNodesRestored(Sender: TObject);
@@ -186,7 +189,9 @@ type
     procedure SetParent(AParent: TWinControl); override;
     procedure Loaded; override;
     procedure ChangeScale(M, D: Integer; isDpiChange: Boolean); override;
+    procedure CreateParams(var Params: TCreateParams); override;
     procedure CreateWnd; override;
+    procedure Resize; override;
     procedure DoTopicChange(const ATopic: string); virtual;
   public
     constructor Create(AOwner: TComponent); override;
@@ -335,6 +340,7 @@ begin
   FToolbar.BevelOuter := bvNone;
   FToolbar.ShowCaption := False;
   FToolbar.ParentBackground := False;
+  FToolbar.DoubleBuffered := True; // no flicker while the window is resized
   FToolbar.Height := DpiPx(Self, 36);
   FToolbar.OnResize := LayoutToolbar;
 
@@ -388,6 +394,7 @@ begin
   FSplitter.Width := DpiPx(Self, 5);
   FSplitter.ResizeStyle := rsUpdate;
   FSplitter.Left := FNavPanel.Width;
+  FSplitter.OnMoved := SplitterMoved;
 
   FViewer := TCWSHelpViewer.Create(Self);
   FViewer.Name := 'Viewer';
@@ -546,10 +553,46 @@ begin
     Reload;
 end;
 
+procedure TCWSHelpContainer.CreateParams(var Params: TCreateParams);
+begin
+  inherited CreateParams(Params);
+  // the VCL sets it with csAcceptsControls only; without it the background of the
+  // container is painted over the tree and the toolbar
+  Params.Style := Params.Style or WS_CLIPCHILDREN;
+end;
+
 procedure TCWSHelpContainer.CreateWnd;
 begin
   inherited CreateWnd;
   UpdateItemHeight;
+end;
+
+procedure TCWSHelpContainer.Resize;
+begin
+  inherited Resize;
+  RepaintNow;
+end;
+
+/// <summary>Paints the controls at their new size at once: WM_PAINT waits until no
+/// other message is left, which is too late while the user drags an edge.</summary>
+procedure TCWSHelpContainer.RepaintNow;
+begin
+  if HandleAllocated and not FDestroying and ([csLoading, csDestroying] * ComponentState = []) then
+    RedrawWindow(Handle, nil, 0, RDW_UPDATENOW or RDW_ALLCHILDREN);
+end;
+
+procedure TCWSHelpContainer.SplitterMoved(Sender: TObject);
+begin
+  RepaintNow;
+end;
+
+procedure TCWSHelpContainer.WMEraseBkgnd(var Message: TWMEraseBkgnd);
+begin
+  // the controls cover the container, the painted splitter included
+  if FChrome <> nil then
+    Message.Result := 1
+  else
+    inherited;
 end;
 
 procedure TCWSHelpContainer.ChangeScale(M, D: Integer; isDpiChange: Boolean);
@@ -697,7 +740,6 @@ begin
     Exit;
   FChrome.Update(CurrentPPI);
   FToolbar.StyleElements := [];
-  FToolbar.DoubleBuffered := True;
   FToolbar.Color := FChrome.Palette.Panel;
   SetButtonsChrome(FChrome);
   FCrumbs.StyleElements := [];
@@ -778,7 +820,6 @@ begin
   FreeAndNil(FFindFrame);
   FreeAndNil(FToolbarLine);
   FToolbar.StyleElements := AllElements;
-  FToolbar.ParentDoubleBuffered := True;
   FToolbar.Color := clBtnFace;
   FCrumbs.StyleElements := AllElements;
   FCrumbs.ParentFont := True;
