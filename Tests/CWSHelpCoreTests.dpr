@@ -16,7 +16,8 @@ uses
   CWS.Help.Test.Search in 'CWS.Help.Test.Search.pas',
   CWS.Help.Test.Highlight in 'CWS.Help.Test.Highlight.pas',
   CWS.Help.Test.HelpSystem in 'CWS.Help.Test.HelpSystem.pas',
-  CWS.Help.Test.Viewer in 'CWS.Help.Test.Viewer.pas';
+  CWS.Help.Test.Viewer in 'CWS.Help.Test.Viewer.pas',
+  CWS.Help.Test.Editing in 'CWS.Help.Test.Editing.pas';
 
 var
   GRunner: TTestRunner;
@@ -37,6 +38,7 @@ begin
       RegisterHighlightTests(GRunner);
       RegisterHelpSystemTests(GRunner);
       RegisterViewerTests(GRunner);
+      RegisterEditingTests(GRunner);
       GFailures := GRunner.Run;
     finally
       GRunner.Free;

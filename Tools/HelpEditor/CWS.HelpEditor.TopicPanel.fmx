@@ -1,0 +1,163 @@
+object TopicPanel: TTopicPanel
+  Size.Width = 280.000000000000000000
+  Size.Height = 270.000000000000000000
+  Size.PlatformDefault = False
+  object LabelTitle: TCWSFMXTextBlock
+    Text = 'Title'
+    AutoSize = False
+    TextWrapping = twNoWrap
+    VertAlignment = Center
+    Position.X = 12.000000000000000000
+    Position.Y = 8.000000000000000000
+    Size.Width = 70.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+  end
+  object EditTitle: TCWSFMXTextBox
+    Anchors = [akLeft, akTop, akRight]
+    Position.X = 84.000000000000000000
+    Position.Y = 8.000000000000000000
+    Size.Width = 184.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 0
+    ShowClearButton = False
+    OnKeyDown = FieldKeyDown
+    OnChangeTracking = FieldChange
+  end
+  object LabelId: TCWSFMXTextBlock
+    Text = 'Id'
+    AutoSize = False
+    TextWrapping = twNoWrap
+    VertAlignment = Center
+    Position.X = 12.000000000000000000
+    Position.Y = 44.000000000000000000
+    Size.Width = 70.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+  end
+  object EditId: TCWSFMXTextBox
+    Anchors = [akLeft, akTop, akRight]
+    Position.X = 84.000000000000000000
+    Position.Y = 44.000000000000000000
+    Size.Width = 184.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 1
+    Hint = 'Used by links: topic:id'
+    ParentShowHint = False
+    ShowHint = True
+    ShowClearButton = False
+    OnKeyDown = FieldKeyDown
+    OnChangeTracking = FieldChange
+  end
+  object LabelFile: TCWSFMXTextBlock
+    Text = 'File'
+    AutoSize = False
+    TextWrapping = twNoWrap
+    VertAlignment = Center
+    Position.X = 12.000000000000000000
+    Position.Y = 80.000000000000000000
+    Size.Width = 70.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+  end
+  object EditFile: TCWSFMXTextBox
+    Anchors = [akLeft, akTop, akRight]
+    Position.X = 84.000000000000000000
+    Position.Y = 80.000000000000000000
+    Size.Width = 184.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 2
+    Hint = 'Empty = a group without text'
+    ParentShowHint = False
+    ShowHint = True
+    ShowClearButton = False
+    OnKeyDown = FieldKeyDown
+    OnChangeTracking = FieldChange
+  end
+  object LabelContexts: TCWSFMXTextBlock
+    Text = 'Contexts'
+    AutoSize = False
+    TextWrapping = twNoWrap
+    VertAlignment = Center
+    Position.X = 12.000000000000000000
+    Position.Y = 116.000000000000000000
+    Size.Width = 70.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+  end
+  object EditContexts: TCWSFMXTextBox
+    Anchors = [akLeft, akTop, akRight]
+    Position.X = 84.000000000000000000
+    Position.Y = 116.000000000000000000
+    Size.Width = 184.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 3
+    Hint = 'Help context numbers, separated by commas'
+    ParentShowHint = False
+    ShowHint = True
+    ShowClearButton = False
+    OnKeyDown = FieldKeyDown
+    OnChangeTracking = FieldChange
+  end
+  object LabelKeywords: TCWSFMXTextBlock
+    Text = 'Keywords'
+    AutoSize = False
+    TextWrapping = twNoWrap
+    VertAlignment = Center
+    Position.X = 12.000000000000000000
+    Position.Y = 152.000000000000000000
+    Size.Width = 70.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+  end
+  object MemoKeywords: TCWSFMXMemo
+    Anchors = [akLeft, akTop, akRight, akBottom]
+    Position.X = 84.000000000000000000
+    Position.Y = 152.000000000000000000
+    Size.Width = 184.000000000000000000
+    Size.Height = 72.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 4
+    Hint = 'One keyword per line'
+    ParentShowHint = False
+    ShowHint = True
+    OnChangeTracking = FieldChange
+  end
+  object CheckHome: TCWSFMXCheckBox
+    Anchors = [akLeft, akBottom]
+    Position.X = 12.000000000000000000
+    Position.Y = 230.000000000000000000
+    TabOrder = 5
+    Text = 'Home topic'
+    OnChange = FieldChange
+  end
+  object ButtonRevert: TCWSFMXButton
+    Anchors = [akRight, akBottom]
+    AutoSize = False
+    Position.X = 130.000000000000000000
+    Position.Y = 230.000000000000000000
+    Size.Width = 68.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 7
+    Text = 'Revert'
+    OnClick = ButtonRevertClick
+  end
+  object ButtonApply: TCWSFMXButton
+    Anchors = [akRight, akBottom]
+    AutoSize = False
+    ButtonStyle = cbsAccent
+    Position.X = 204.000000000000000000
+    Position.Y = 230.000000000000000000
+    Size.Width = 64.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 6
+    Text = 'Apply'
+    OnClick = ButtonApplyClick
+  end
+end

@@ -1,0 +1,47 @@
+object LinkDialog: TLinkDialog
+  Left = 0
+  Top = 0
+  Caption = 'LinkDialog'
+  ClientHeight = 500
+  ClientWidth = 500
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop]
+  Title = 'Link to topic'
+  PrimaryButtonText = 'Insert'
+  CloseButtonText = 'Cancel'
+  DefaultButton = cdbPrimary
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  DesignerMasterStyle = 0
+  object EditFilter: TCWSFMXTextBox
+    Align = Top
+    Size.Width = 452.000000000000000000
+    Size.Height = 32.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 0
+    PlaceholderText = 'Filter by title or id'
+    OnChangeTracking = EditFilterChange
+    OnKeyDown = EditFilterKeyDown
+  end
+  object ListTopics: TCWSFMXListView
+    Align = Client
+    Margins.Top = 8.000000000000000000
+    Margins.Bottom = 8.000000000000000000
+    Size.Width = 452.000000000000000000
+    Size.Height = 240.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 1
+    EmptyText = 'No topic with this text'
+    OnSelectionChanged = ListTopicsSelectionChanged
+    OnDblClick = ListTopicsDblClick
+  end
+  object ComboHeading: TCWSFMXComboBox
+    Align = Bottom
+    Size.Width = 452.000000000000000000
+    Size.Height = 60.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 2
+    Header = 'Heading'
+  end
+end

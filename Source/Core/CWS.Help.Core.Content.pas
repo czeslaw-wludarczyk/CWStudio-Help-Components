@@ -113,10 +113,45 @@ type
     class function ResourceExists(const AResourceName: string; AInstance: HMODULE = 0): Boolean; static;
   end;
 
+/// <summary>Name for a temporary file in the folder of AFileName.</summary>
+function CWSHelpTempFileName(const AFileName: string): string;
+/// <summary>Moves ASource over ATarget (same folder) in one step; on failure
+/// raises ECWSHelpContentError and leaves ATarget as it was.</summary>
+procedure CWSHelpReplaceFile(const ASource, ATarget: string);
+
 implementation
 
 uses
+  {$IFDEF MSWINDOWS}
+  Winapi.Windows,
+  {$ENDIF}
+  {$IFDEF POSIX}
+  Posix.Stdio,
+  {$ENDIF}
   System.Types, System.IOUtils, System.Generics.Defaults;
+
+function CWSHelpTempFileName(const AFileName: string): string;
+var
+  LGuid: TGUID;
+begin
+  CreateGUID(LGuid);
+  Result := AFileName + '.' + Copy(GUIDToString(LGuid), 2, 8) + '.tmp';
+end;
+
+procedure CWSHelpReplaceFile(const ASource, ATarget: string);
+var
+  LMoved: Boolean;
+begin
+{$IFDEF MSWINDOWS}
+  LMoved := MoveFileEx(PChar(ASource), PChar(ATarget),
+    MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH);
+{$ELSE}
+  LMoved := RenameFile(ASource, ATarget); // rename() replaces the target
+{$ENDIF}
+  if not LMoved then
+    raise ECWSHelpContentError.CreateFmt('Cannot replace "%s": %s',
+      [ATarget, SysErrorMessage(GetLastError)]);
+end;
 
 { TCWSHelpContentSource }
 

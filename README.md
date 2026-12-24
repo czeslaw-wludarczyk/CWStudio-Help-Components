@@ -66,6 +66,8 @@ The Core units use only the RTL (`System.*`). They never use `Vcl.*` or `FMX.*`.
 | `CWS.Help.Core.Highlight` | Syntax highlighting: tokenizer registry `TCWSHelpHighlighters`, Pascal, SQL, JSON, XML/HTML, INI tokenizers |
 | `CWS.Help.Core.Content` | Content sources: `TCWSHelpContentSource`, `TCWSHelpFolderSource`, `TCWSHelpZipSource`, `TCWSHelpResourceSource` |
 | `CWS.Help.Core.Project` | `TCWSHelpProject` / `TCWSHelpTopic`: table of contents from `help.json`, lookups, navigation, document cache |
+| `CWS.Help.Core.Check` | `TCWSHelpProjectChecker`: missing files, duplicates, broken links, anchors and images, unused topics |
+| `CWS.Help.Core.Pack` | `TCWSHelpPacker`: zips a content folder for the zip and resource sources |
 | `CWS.Help.Core.Search` | `TCWSHelpSearchIndex`: full-text search with ranking, prefix matching, diacritics folding, snippets |
 | `CWS.Help.Core.HelpSystem` | `TCWSHelpSystemViewer`: `System.HelpIntfs` viewer (F1, `HelpContext`, `HelpKeyword`) |
 
@@ -253,6 +255,16 @@ Stream := Project.OpenResource(Topic, 'img/shot.png');   // image src relative t
 Documents returned by `GetDocument` belong to the project. With `CacheSize = 0` (default) they live
 until `ClearCache`, `Load` or `Free`; with `CacheSize > 0` the least recently used ones are freed.
 `ParseTopic` returns a document owned by the caller.
+
+### Saving, checking and packing
+
+`InsertTopic`, `MoveTopic` and `DeleteTopic` change the table of contents (topic files are not
+touched). `SaveToJSON` / `SaveToFile` write it back as `help.json`; unknown properties are kept,
+titles taken from an H1 are written explicitly, and the old file survives a failed save.
+`TCWSHelpProjectChecker.Check(Project)` returns errors and warnings (missing files, duplicate ids,
+contexts and files, broken links, anchors and images, unused `*.md` files), and
+`TCWSHelpPacker.PackFolder(Folder, ZipFile)` builds the archive, leaving out `.*`, `__history`,
+`__recovery`, `*.bak` and `*.tmp`.
 
 ## Full-text search
 
@@ -730,6 +742,25 @@ expanded under the pointer. Applications that use the library must show the text
 | Freeing the manager | the help window is hidden and freed when the program ends | the help window it used is freed too |
 | Inherited members | `TCustomControl` / `TCustomPanel` (`Constraints`, `OnContextPopup`, ...) | `TControl` (`Margins`, `Opacity`, `Position`, ...); key and mouse events have the FMX signatures |
 | Platforms | Windows | Windows, macOS (compiled); Linux (see limitations) |
+
+## Help editor
+
+`Tools\HelpEditor` is an FMX application (CWStudio FMX Components, WinUI 3 look) for writing help
+projects: contents tree and topic properties on the left, Markdown text in the middle, live
+`TCWSHelpViewer` preview on the right. Build it with `build_editor.bat [32|64]` (it also runs
+`CWSHelpEditorTests`) and start `build\Editor\Win64\CWSHelpEditor.exe [folder]`. `CWSFMX_LIB` names
+the folder of the component library; without the library only the tests are built.
+
+* **New project** creates `help.json` and `index.md` in a folder; **Open** takes any folder with
+  Markdown files (`toc.json` is kept, without a project file Save creates `help.json`). Zip files
+  cannot be edited; **Export as zip** writes one for `TCWSHelpManager` / `ResourceName`.
+* Nothing is written before **Save** (Ctrl+S), except new projects and copied images. Encoding and
+  line ends of a file are kept. A file that another program changed is only overwritten after a question.
+* Removing a topic takes it out of the contents; its file stays on disk.
+* **Check** (F7) lists broken links and anchors, missing images and files, duplicate ids, unused files.
+
+Switches: `-topic=id`, `-check`, `-settings=file`, `-light`, `-dark`, `-scale=percent`, `-autoclose=ms`.
+Settings are in `%APPDATA%\CWSHelpEditor\settings.ini`.
 
 ## Packaging help
 

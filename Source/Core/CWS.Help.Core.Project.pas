@@ -12,7 +12,7 @@ unit CWS.Help.Core.Project;
 interface
 
 uses
-  System.SysUtils, System.Classes, System.Generics.Collections,
+  System.SysUtils, System.Classes, System.Generics.Collections, System.JSON,
   CWS.Help.Core.Document, CWS.Help.Core.Content;
 
 type
@@ -34,6 +34,8 @@ type
     FKeywords: TArray<string>;
     FIndex: Integer;
     FData: TObject;
+    /// unknown JSON properties of the entry, kept for SaveToJSON (may be nil)
+    FExtra: TJSONObject;
     function GetChild(AIndex: Integer): TCWSHelpTopic;
     function GetChildCount: Integer;
     function GetLevel: Integer;
@@ -48,6 +50,8 @@ type
     function HasKeyword(const AKeyword: string): Boolean;
     /// <summary>True when AAncestor is Self or one of its ancestors.</summary>
     function IsDescendantOf(AAncestor: TCWSHelpTopic): Boolean;
+    /// <summary>Position among the siblings (roots included), 0-based.</summary>
+    function IndexInParent: Integer;
     property Project: TCWSHelpProject read FProject;
     property Parent: TCWSHelpTopic read FParent;
     property Children[AIndex: Integer]: TCWSHelpTopic read GetChild; default;
@@ -92,6 +96,8 @@ type
     FStamp: Int64;
     FGeneration: Integer;
     FOnChange: TNotifyEvent;
+    /// unknown JSON properties of the root, kept for SaveToJSON (may be nil)
+    FExtra: TJSONObject;
     function GetRoot(AIndex: Integer): TCWSHelpTopic;
     function GetRootCount: Integer;
     function GetTopic(AIndex: Integer): TCWSHelpTopic;
@@ -99,6 +105,7 @@ type
     function GetHome: TCWSHelpTopic;
     procedure SetCacheSize(AValue: Integer);
     procedure TrimCache;
+    procedure EvictCache(ATopic: TCWSHelpTopic);
     function TitleFromFile(const AFileName: string): string;
   public
     /// <summary>ASource is used by the project; with AOwnsSource the project
@@ -117,6 +124,27 @@ type
     /// was changed in code (AddChild, Id, contexts, keywords).</summary>
     procedure Reindex;
     function AddRoot(const AId, AFileName, ATitle: string): TCWSHelpTopic;
+
+    { Editing }
+    /// <summary>Creates a topic below AParent (nil = root level) at AIndex
+    /// (&lt; 0 or too big = at the end) and reindexes.</summary>
+    function InsertTopic(AParent: TCWSHelpTopic; AIndex: Integer;
+      const AId, AFileName, ATitle: string): TCWSHelpTopic;
+    /// <summary>Moves ATopic with its children; the object stays the same.
+    /// AIndex is the position after ATopic was taken out (&lt; 0 = at the end).
+    /// Raises ECWSHelpProjectError when ANewParent is ATopic or below it.</summary>
+    procedure MoveTopic(ATopic, ANewParent: TCWSHelpTopic; AIndex: Integer);
+    /// <summary>Frees ATopic and its children and reindexes. Their cached
+    /// documents are freed too; files are not touched.</summary>
+    procedure DeleteTopic(ATopic: TCWSHelpTopic);
+    /// <summary>The table of contents as help.json text (2 spaces, LF).
+    /// Unknown properties of a loaded project file are kept. Raises
+    /// ECWSHelpProjectError for a topic without id, file and title.</summary>
+    function SaveToJSON: string;
+    /// <summary>Writes SaveToJSON as UTF-8 without BOM. The text goes to a
+    /// temporary file which then replaces AFileName, so a failure keeps the
+    /// old file.</summary>
+    procedure SaveToFile(const AFileName: string);
 
     { Lookup }
     /// <summary>By id (case-insensitive); also accepts the file name with or
@@ -185,8 +213,137 @@ const
 implementation
 
 uses
-  System.JSON, System.Generics.Defaults,
+  {$IFDEF POSIX}
+  Posix.Unistd,
+  {$ENDIF}
+  System.Generics.Defaults,
   CWS.Help.Core.Parser;
+
+/// <summary>Copies of the properties not listed in AKnown, nil when none.</summary>
+function UnknownProperties(AObject: TJSONObject; const AKnown: array of string): TJSONObject;
+var
+  LPair: TJSONPair;
+  LName, LKnown: string;
+  LFound: Boolean;
+begin
+  Result := nil;
+  for LPair in AObject do
+  begin
+    LName := LPair.JsonString.Value;
+    LFound := False;
+    for LKnown in AKnown do
+      LFound := LFound or (LName = LKnown);
+    if LFound then
+      Continue;
+    if Result = nil then
+      Result := TJSONObject.Create;
+    Result.AddPair(LName, LPair.JsonValue.Clone as TJSONValue);
+  end;
+end;
+
+{ JSON writer: TJSONValue.Format escapes non-ASCII text and cannot keep the
+  short arrays on one line. }
+
+function JsonQuote(const AText: string): string;
+var
+  LBuilder: TStringBuilder;
+  LChar: Char;
+begin
+  LBuilder := TStringBuilder.Create(Length(AText) + 2);
+  try
+    LBuilder.Append('"');
+    for LChar in AText do
+      case LChar of
+        '"': LBuilder.Append('\"');
+        '\': LBuilder.Append('\\');
+        #8: LBuilder.Append('\b');
+        #9: LBuilder.Append('\t');
+        #10: LBuilder.Append('\n');
+        #12: LBuilder.Append('\f');
+        #13: LBuilder.Append('\r');
+      else
+        if LChar < ' ' then
+          LBuilder.Append('\u').Append(IntToHex(Ord(LChar), 4))
+        else
+          LBuilder.Append(LChar);
+      end;
+    LBuilder.Append('"');
+    Result := LBuilder.ToString;
+  finally
+    LBuilder.Free;
+  end;
+end;
+
+/// <summary>"[a, b]" from already encoded values.</summary>
+function JsonLine(const AValues: TArray<string>): string;
+begin
+  Result := '[' + string.Join(', ', AValues) + ']';
+end;
+
+/// <summary>AItems (already encoded, nested lines indented for AIndent + 2)
+/// one per line between AOpen and AClose.</summary>
+function JsonBlock(const AOpen, AClose: string; const AItems: TArray<string>;
+  AIndent: Integer): string;
+var
+  LPad: string;
+begin
+  if Length(AItems) = 0 then
+    Exit(AOpen + AClose);
+  LPad := StringOfChar(' ', AIndent + 2);
+  Result := AOpen + #10 + LPad + string.Join(',' + #10 + LPad, AItems) + #10 +
+    StringOfChar(' ', AIndent) + AClose;
+end;
+
+function JsonValueText(AValue: TJSONValue; AIndent: Integer): string;
+var
+  LItems: TList<string>;
+  LPair: TJSONPair;
+  LItem: TJSONValue;
+  LNested: Boolean;
+begin
+  // TJSONNumber descends from TJSONString: test it first
+  if AValue is TJSONNumber then
+    Exit(TJSONNumber(AValue).Value);
+  if AValue is TJSONString then
+    Exit(JsonQuote(TJSONString(AValue).Value));
+  if not ((AValue is TJSONObject) or (AValue is TJSONArray)) then
+    Exit(AValue.ToJSON); // true, false, null
+  LItems := TList<string>.Create;
+  try
+    if AValue is TJSONObject then
+    begin
+      for LPair in TJSONObject(AValue) do
+        LItems.Add(JsonQuote(LPair.JsonString.Value) + ': ' +
+          JsonValueText(LPair.JsonValue, AIndent + 2));
+      Result := JsonBlock('{', '}', LItems.ToArray, AIndent);
+    end
+    else
+    begin
+      LNested := False;
+      for LItem in TJSONArray(AValue) do
+      begin
+        LNested := LNested or (LItem is TJSONObject) or (LItem is TJSONArray);
+        LItems.Add(JsonValueText(LItem, AIndent + 2));
+      end;
+      if LNested then
+        Result := JsonBlock('[', ']', LItems.ToArray, AIndent)
+      else
+        Result := JsonLine(LItems.ToArray);
+    end;
+  finally
+    LItems.Free;
+  end;
+end;
+
+procedure AddExtra(AMembers: TList<string>; AExtra: TJSONObject; AIndent: Integer);
+var
+  LPair: TJSONPair;
+begin
+  if AExtra <> nil then
+    for LPair in AExtra do
+      AMembers.Add(JsonQuote(LPair.JsonString.Value) + ': ' +
+        JsonValueText(LPair.JsonValue, AIndent));
+end;
 
 { TCWSHelpTopic }
 
@@ -202,6 +359,7 @@ end;
 destructor TCWSHelpTopic.Destroy;
 begin
   FChildren.Free;
+  FExtra.Free;
   inherited;
 end;
 
@@ -291,6 +449,14 @@ begin
   Result := False;
 end;
 
+function TCWSHelpTopic.IndexInParent: Integer;
+begin
+  if FParent = nil then
+    Result := FProject.FRoots.IndexOf(Self)
+  else
+    Result := FParent.FChildren.IndexOf(Self);
+end;
+
 { TCWSHelpProject }
 
 constructor TCWSHelpProject.Create(ASource: TCWSHelpContentSource; AOwnsSource: Boolean);
@@ -313,6 +479,7 @@ destructor TCWSHelpProject.Destroy;
 begin
   if FCache <> nil then
     ClearCache;
+  FExtra.Free;
   FCache.Free;
   FByKeyword.Free;
   FByContext.Free;
@@ -346,6 +513,7 @@ procedure TCWSHelpProject.Clear;
 begin
   ClearCache;
   FRoots.Clear;
+  FreeAndNil(FExtra);
   FTitle := '';
   FHomeId := '';
   FProjectFile := '';
@@ -479,6 +647,7 @@ var
 begin
   ClearCache;
   FRoots.Clear;
+  FreeAndNil(FExtra);
   FProjectFile := '';
   FTitle := '';
   FHomeId := '';
@@ -619,6 +788,8 @@ var
         end;
       end;
       ReadTopics(ReadArray(LObject, 'children'), LTopic);
+      LTopic.FExtra := UnknownProperties(LObject,
+        ['id', 'file', 'title', 'contexts', 'keywords', 'children']);
     end;
   end;
 
@@ -633,13 +804,16 @@ begin
     LRoot := TJSONObject(LValue);
     ClearCache;
     FRoots.Clear;
+    FreeAndNil(FExtra);
     FProjectFile := '';
     try
       ReadString(LRoot, 'title', FTitle);
       ReadString(LRoot, 'home', FHomeId);
+      FExtra := UnknownProperties(LRoot, ['title', 'home', 'topics']);
       ReadTopics(ReadArray(LRoot, 'topics'), nil);
     except
       FRoots.Clear;
+      FreeAndNil(FExtra);
       Reindex;
       raise;
     end;
@@ -919,6 +1093,169 @@ function TCWSHelpProject.OpenResource(ATopic: TCWSHelpTopic; const ASource: stri
 begin
   if not FSource.TryOpenStream(ResolveResource(ATopic, ASource), Result) then
     Result := nil;
+end;
+
+function TCWSHelpProject.InsertTopic(AParent: TCWSHelpTopic; AIndex: Integer;
+  const AId, AFileName, ATitle: string): TCWSHelpTopic;
+var
+  LList: TObjectList<TCWSHelpTopic>;
+begin
+  if AParent = nil then
+    LList := FRoots
+  else if AParent.FProject = Self then
+    LList := AParent.FChildren
+  else
+    raise ECWSHelpProjectError.Create('Help project: the parent belongs to another project');
+  if (AIndex < 0) or (AIndex > LList.Count) then
+    AIndex := LList.Count;
+  Result := TCWSHelpTopic.Create(Self, AParent);
+  LList.Insert(AIndex, Result);
+  Result.FId := AId;
+  Result.FFileName := AFileName;
+  Result.FTitle := ATitle;
+  Reindex;
+end;
+
+procedure TCWSHelpProject.MoveTopic(ATopic, ANewParent: TCWSHelpTopic; AIndex: Integer);
+var
+  LOld, LNew: TObjectList<TCWSHelpTopic>;
+begin
+  if (ATopic = nil) or (ATopic.FProject <> Self) or
+    ((ANewParent <> nil) and (ANewParent.FProject <> Self)) then
+    raise ECWSHelpProjectError.Create('Help project: the topic belongs to another project');
+  if (ANewParent <> nil) and ANewParent.IsDescendantOf(ATopic) then
+    raise ECWSHelpProjectError.Create('Help project: a topic cannot be moved into itself');
+  if ATopic.FParent = nil then
+    LOld := FRoots
+  else
+    LOld := ATopic.FParent.FChildren;
+  if ANewParent = nil then
+    LNew := FRoots
+  else
+    LNew := ANewParent.FChildren;
+  LOld.Extract(ATopic);
+  if (AIndex < 0) or (AIndex > LNew.Count) then
+    AIndex := LNew.Count;
+  LNew.Insert(AIndex, ATopic);
+  ATopic.FParent := ANewParent;
+  Reindex;
+end;
+
+procedure TCWSHelpProject.EvictCache(ATopic: TCWSHelpTopic);
+var
+  LEntry: TCacheEntry;
+  LChild: TCWSHelpTopic;
+begin
+  if FCache.TryGetValue(ATopic, LEntry) then
+  begin
+    LEntry.Document.Free;
+    FCache.Remove(ATopic);
+  end;
+  for LChild in ATopic.FChildren do
+    EvictCache(LChild);
+end;
+
+procedure TCWSHelpProject.DeleteTopic(ATopic: TCWSHelpTopic);
+begin
+  if (ATopic = nil) or (ATopic.FProject <> Self) then
+    raise ECWSHelpProjectError.Create('Help project: the topic belongs to another project');
+  // before freeing: a new topic may get the address of a freed one
+  EvictCache(ATopic);
+  if ATopic.FParent = nil then
+    FRoots.Remove(ATopic)
+  else
+    ATopic.FParent.FChildren.Remove(ATopic);
+  Reindex;
+end;
+
+function TCWSHelpProject.SaveToJSON: string;
+
+  function TopicArray(ATopics: TObjectList<TCWSHelpTopic>; AIndent: Integer): string;
+
+    function Entry(ATopic: TCWSHelpTopic; AEntryIndent: Integer): string;
+    var
+      LMembers: TList<string>;
+      LValues: TArray<string>;
+      LIndex: Integer;
+    begin
+      if (ATopic.FId = '') and (ATopic.FFileName = '') and (ATopic.FTitle = '') then
+        raise ECWSHelpProjectError.Create('Help project: a topic needs an "id", "file" or "title"');
+      LMembers := TList<string>.Create;
+      try
+        if ATopic.FId <> '' then
+          LMembers.Add('"id": ' + JsonQuote(ATopic.FId));
+        // always written: without it loading would pick up <id>.md
+        LMembers.Add('"file": ' + JsonQuote(ATopic.FFileName));
+        LMembers.Add('"title": ' + JsonQuote(ATopic.FTitle));
+        if Length(ATopic.FHelpContexts) > 0 then
+        begin
+          SetLength(LValues, Length(ATopic.FHelpContexts));
+          for LIndex := 0 to High(LValues) do
+            LValues[LIndex] := IntToStr(ATopic.FHelpContexts[LIndex]);
+          LMembers.Add('"contexts": ' + JsonLine(LValues));
+        end;
+        if Length(ATopic.FKeywords) > 0 then
+        begin
+          SetLength(LValues, Length(ATopic.FKeywords));
+          for LIndex := 0 to High(LValues) do
+            LValues[LIndex] := JsonQuote(ATopic.FKeywords[LIndex]);
+          LMembers.Add('"keywords": ' + JsonLine(LValues));
+        end;
+        AddExtra(LMembers, ATopic.FExtra, AEntryIndent + 2);
+        if ATopic.FChildren.Count > 0 then
+          LMembers.Add('"children": ' + TopicArray(ATopic.FChildren, AEntryIndent + 2));
+        Result := JsonBlock('{', '}', LMembers.ToArray, AEntryIndent);
+      finally
+        LMembers.Free;
+      end;
+    end;
+
+  var
+    LItems: TArray<string>;
+    LIndex: Integer;
+  begin
+    SetLength(LItems, ATopics.Count);
+    for LIndex := 0 to ATopics.Count - 1 do
+      LItems[LIndex] := Entry(ATopics[LIndex], AIndent + 2);
+    Result := JsonBlock('[', ']', LItems, AIndent);
+  end;
+
+var
+  LMembers: TList<string>;
+begin
+  LMembers := TList<string>.Create;
+  try
+    if FTitle <> '' then
+      LMembers.Add('"title": ' + JsonQuote(FTitle));
+    if FHomeId <> '' then
+      LMembers.Add('"home": ' + JsonQuote(FHomeId));
+    AddExtra(LMembers, FExtra, 2);
+    LMembers.Add('"topics": ' + TopicArray(FRoots, 2));
+    Result := JsonBlock('{', '}', LMembers.ToArray, 0) + #10;
+  finally
+    LMembers.Free;
+  end;
+end;
+
+procedure TCWSHelpProject.SaveToFile(const AFileName: string);
+var
+  LBytes: TBytes;
+  LTemp: string;
+  LStream: TFileStream;
+begin
+  LBytes := TEncoding.UTF8.GetBytes(SaveToJSON);
+  LTemp := CWSHelpTempFileName(AFileName);
+  try
+    LStream := TFileStream.Create(LTemp, fmCreate);
+    try
+      LStream.WriteBuffer(LBytes[0], Length(LBytes));
+    finally
+      LStream.Free;
+    end;
+    CWSHelpReplaceFile(LTemp, AFileName);
+  finally
+    System.SysUtils.DeleteFile(LTemp); // only left after a failure
+  end;
 end;
 
 end.

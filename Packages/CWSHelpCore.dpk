@@ -46,6 +46,8 @@ contains
   CWS.Help.Core.Layout in '..\Source\Core\CWS.Help.Core.Layout.pas',
   CWS.Help.Core.Content in '..\Source\Core\CWS.Help.Core.Content.pas',
   CWS.Help.Core.Project in '..\Source\Core\CWS.Help.Core.Project.pas',
+  CWS.Help.Core.Check in '..\Source\Core\CWS.Help.Core.Check.pas',
+  CWS.Help.Core.Pack in '..\Source\Core\CWS.Help.Core.Pack.pas',
   CWS.Help.Core.Search in '..\Source\Core\CWS.Help.Core.Search.pas',
   CWS.Help.Core.HelpSystem in '..\Source\Core\CWS.Help.Core.HelpSystem.pas';
 

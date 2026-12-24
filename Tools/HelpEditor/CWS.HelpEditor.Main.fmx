@@ -1,0 +1,239 @@
+object MainForm: TMainForm
+  Left = 0
+  Top = 0
+  Caption = 'CWSHelp editor'
+  ClientHeight = 760
+  ClientWidth = 1240
+  Position = ScreenCenter
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  OnShow = FormShow
+  OnActivate = FormActivate
+  OnClose = FormClose
+  OnCloseQuery = FormCloseQuery
+  DesignerMasterStyle = 0
+  TitleBar = TitleBar1
+  Backdrop = wbdMica
+  OnThemeChanged = FormThemeChanged
+  object TitleBar1: TCWSFMXTitleBar
+  end
+  object MenuRow: TLayout
+    Align = Top
+    Position.Y = 32.000000000000000000
+    Size.Width = 1240.000000000000000000
+    Size.Height = 48.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 0
+    object MenuBar1: TCWSFMXMenuBar
+      Align = Left
+      Margins.Left = 4.000000000000000000
+      Margins.Top = 4.000000000000000000
+      Margins.Bottom = 4.000000000000000000
+      Size.Width = 320.000000000000000000
+      Size.Height = 40.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 0
+    end
+    object BarProject: TCWSFMXCommandBar
+      Align = Client
+      Margins.Left = 8.000000000000000000
+      Margins.Right = 8.000000000000000000
+      PrimaryCommands = <>
+      SecondaryCommands = <>
+      DefaultLabelPosition = clpRight
+      AutoSize = False
+      Size.Width = 900.000000000000000000
+      Size.Height = 48.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 1
+    end
+  end
+  object StatusRow: TLayout
+    Align = Bottom
+    Padding.Left = 12.000000000000000000
+    Padding.Right = 12.000000000000000000
+    Position.Y = 732.000000000000000000
+    Size.Width = 1240.000000000000000000
+    Size.Height = 28.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 2
+    object StatusFile: TCWSFMXTextBlock
+      Align = Left
+      AutoSize = False
+      Margins.Right = 12.000000000000000000
+      Style = tbsCaption
+      Foreground = tfSecondary
+      TextWrapping = twNoWrap
+      VertAlignment = Center
+      Size.Width = 280.000000000000000000
+      Size.Height = 28.000000000000000000
+      Size.PlatformDefault = False
+    end
+    object StatusFormat: TCWSFMXTextBlock
+      Align = Left
+      AutoSize = False
+      Margins.Right = 12.000000000000000000
+      Position.X = 300.000000000000000000
+      Style = tbsCaption
+      Foreground = tfSecondary
+      TextWrapping = twNoWrap
+      VertAlignment = Center
+      Size.Width = 130.000000000000000000
+      Size.Height = 28.000000000000000000
+      Size.PlatformDefault = False
+    end
+    object StatusCaret: TCWSFMXTextBlock
+      Align = Left
+      AutoSize = False
+      Margins.Right = 12.000000000000000000
+      Position.X = 440.000000000000000000
+      Style = tbsCaption
+      Foreground = tfSecondary
+      TextWrapping = twNoWrap
+      VertAlignment = Center
+      Size.Width = 110.000000000000000000
+      Size.Height = 28.000000000000000000
+      Size.PlatformDefault = False
+    end
+    object StatusMessage: TCWSFMXTextBlock
+      Align = Client
+      AutoSize = False
+      Style = tbsCaption
+      TextWrapping = twNoWrap
+      VertAlignment = Center
+      Size.Width = 600.000000000000000000
+      Size.Height = 28.000000000000000000
+      Size.PlatformDefault = False
+    end
+  end
+  object Body: TLayout
+    Align = Client
+    Size.Width = 1240.000000000000000000
+    Size.Height = 652.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 1
+    OnResize = BodyResize
+    object PaneLeft: TLayout
+      Position.X = 8.000000000000000000
+      Size.Width = 290.000000000000000000
+      Size.Height = 652.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 0
+      object ProblemBar: TCWSFMXInfoBar
+        Severity = ibsError
+        IsOpen = False
+        IsClosable = False
+        Visible = False
+        Size.Width = 290.000000000000000000
+        Size.PlatformDefault = False
+        OnResized = ProblemBarResized
+      end
+      object PaneProperties: TCWSFMXPanel
+        Position.Y = 382.000000000000000000
+        Size.Width = 290.000000000000000000
+        Size.Height = 270.000000000000000000
+        Size.PlatformDefault = False
+        TabOrder = 2
+      end
+    end
+    object PaneRight: TLayout
+      Position.X = 306.000000000000000000
+      Size.Width = 926.000000000000000000
+      Size.Height = 652.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 1
+      object PanePreview: TCWSFMXPanel
+        Surface = wsfLayer
+        Position.X = 470.000000000000000000
+        Position.Y = 40.000000000000000000
+        Size.Width = 456.000000000000000000
+        Size.Height = 612.000000000000000000
+        Size.PlatformDefault = False
+        TabOrder = 2
+      end
+      object TableIssues: TCWSFMXTableView
+        Visible = False
+        Columns = <
+          item
+            Header = 'Severity'
+            Width = 90
+          end
+          item
+            Header = 'Topic'
+            Width = 160
+          end
+          item
+            Header = 'Message'
+            Width = 240
+            Stretch = True
+          end>
+        Density = tdCompact
+        GridLines = tglHorizontal
+        EmptyText = 'No issues found.'
+        Position.Y = 480.000000000000000000
+        Size.Width = 926.000000000000000000
+        Size.Height = 160.000000000000000000
+        Size.PlatformDefault = False
+        TabOrder = 3
+        OnDblClick = TableIssuesDblClick
+        OnKeyDown = TableIssuesKeyDown
+      end
+    end
+  end
+  object MenuMain: TCWSFMXPopupMenu
+    Left = 40
+    Top = 120
+  end
+  object MenuTree: TCWSFMXPopupMenu
+    Left = 40
+    Top = 180
+  end
+  object MenuText: TCWSFMXPopupMenu
+    Left = 40
+    Top = 240
+  end
+  object ToolTips: TCWSFMXToolTip
+    Left = 40
+    Top = 300
+  end
+  object TimerPreview: TTimer
+    Enabled = False
+    Interval = 300
+    OnTimer = TimerPreviewTimer
+    Left = 120
+    Top = 120
+  end
+  object TimerStart: TTimer
+    Enabled = False
+    Interval = 1
+    OnTimer = TimerStartTimer
+    Left = 120
+    Top = 180
+  end
+  object TimerClose: TTimer
+    Enabled = False
+    OnTimer = TimerCloseTimer
+    Left = 120
+    Top = 240
+  end
+  object OpenImageDialog: TOpenDialog
+    Filter =
+      'Images|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.tif;*.tiff;*.ico|' +
+      'All files|*.*'
+    Title = 'Insert image'
+    Options = [ofPathMustExist, ofFileMustExist, ofEnableSizing]
+    Left = 200
+    Top = 120
+  end
+  object SaveZipDialog: TSaveDialog
+    DefaultExt = 'zip'
+    Filter = 'Zip archives|*.zip'
+    Title = 'Export help as zip'
+    Options = [ofOverwritePrompt, ofPathMustExist, ofEnableSizing]
+    Left = 200
+    Top = 180
+  end
+end
