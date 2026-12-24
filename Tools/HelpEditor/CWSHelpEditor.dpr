@@ -21,6 +21,9 @@ uses
   FMX.Platform.Win,
   CWS.HelpEditor.Buffer in 'CWS.HelpEditor.Buffer.pas',
   CWS.HelpEditor.Markdown in 'CWS.HelpEditor.Markdown.pas',
+  CWS.HelpEditor.History in 'CWS.HelpEditor.History.pas',
+  CWS.HelpEditor.Search in 'CWS.HelpEditor.Search.pas',
+  CWS.HelpEditor.Links in 'CWS.HelpEditor.Links.pas',
   CWS.HelpEditor.Model in 'CWS.HelpEditor.Model.pas',
   CWS.HelpEditor.Settings in 'CWS.HelpEditor.Settings.pas',
   CWS.HelpEditor.Commands in 'CWS.HelpEditor.Commands.pas',
@@ -28,6 +31,7 @@ uses
   CWS.HelpEditor.TextEditor in 'CWS.HelpEditor.TextEditor.pas',
   CWS.HelpEditor.Tree in 'CWS.HelpEditor.Tree.pas',
   CWS.HelpEditor.Splitter in 'CWS.HelpEditor.Splitter.pas',
+  CWS.HelpEditor.FindBar in 'CWS.HelpEditor.FindBar.pas',
   CWS.HelpEditor.TopicPanel in 'CWS.HelpEditor.TopicPanel.pas' {TopicPanel: TFrame},
   CWS.HelpEditor.LinkDialog in 'CWS.HelpEditor.LinkDialog.pas' {LinkDialog},
   CWS.HelpEditor.Main in 'CWS.HelpEditor.Main.pas' {MainForm};

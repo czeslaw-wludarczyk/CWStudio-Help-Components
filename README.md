@@ -785,6 +785,14 @@ with `{$R 'HelpPack.res'}` in the `.dpr`. Then set `ResourceName := 'HELPPACK'` 
 or the container (the name is `TCWSHelpResourceSource.Create('HELPPACK')` underneath). The
 resource is searched in the main module (`HInstance`); `ContentPath` may point to a folder or a
 `.zip` on disk instead.
+* **Find** (Ctrl+F) and **Replace** (Ctrl+H) work in this topic or in all topics; F3 and Shift+F3 go to
+  the next and previous match, Escape closes the bar. In all topics Enter lists the matches in the pane
+  below the text. Plain text only. **Replace all** in all topics asks first and names read-only files.
+* When **Apply** changes the id or the file of a topic, the editor offers to update the links to it in
+  all topics, and the relative links and images of a text that moves to another folder. A text whose
+  links cannot be changed without changing anything else is left alone and named.
+* Every topic keeps its own undo steps, selection and scroll position until the project is closed or its
+  file is read again from disk. Replace and updated links can be undone topic by topic.
 
 ## Building
 

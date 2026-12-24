@@ -16,9 +16,13 @@ uses
   CWS.Help.Core.Document, CWS.Help.Core.Project, CWS.Help.Core.Check, CWS.Help.Fmx.Viewer,
   CWS.HelpEditor.Buffer, CWS.HelpEditor.Markdown, CWS.HelpEditor.Model,
   CWS.HelpEditor.Settings, CWS.HelpEditor.Commands, CWS.HelpEditor.TextEditor,
-  CWS.HelpEditor.Tree, CWS.HelpEditor.Splitter, CWS.HelpEditor.TopicPanel;
+  CWS.HelpEditor.Tree, CWS.HelpEditor.Splitter, CWS.HelpEditor.TopicPanel, CWS.HelpEditor.FindBar,
+  CWS.HelpEditor.Search;
 
 type
+  /// <summary>What the pane below the text shows.</summary>
+  TBottomPane = (bpNone, bpIssues, bpResults);
+
   TMainForm = class(TCWSFMXFormWinUI)
     TitleBar1: TCWSFMXTitleBar;
     MenuRow: TLayout;
@@ -36,6 +40,7 @@ type
     PaneRight: TLayout;
     PanePreview: TCWSFMXPanel;
     TableIssues: TCWSFMXTableView;
+    TableResults: TCWSFMXTableView;
     MenuMain: TCWSFMXPopupMenu;
     MenuTree: TCWSFMXPopupMenu;
     MenuText: TCWSFMXPopupMenu;
@@ -57,6 +62,9 @@ type
     procedure TableIssuesDblClick(Sender: TObject);
     procedure TableIssuesKeyDown(Sender: TObject; var Key: Word; var KeyChar: WideChar;
       Shift: TShiftState);
+    procedure TableResultsDblClick(Sender: TObject);
+    procedure TableResultsKeyDown(Sender: TObject; var Key: Word; var KeyChar: WideChar;
+      Shift: TShiftState);
     procedure TimerPreviewTimer(Sender: TObject);
     procedure TimerStartTimer(Sender: TObject);
     procedure TimerCloseTimer(Sender: TObject);
@@ -70,10 +78,11 @@ type
     FViewer: TCWSHelpViewer;
     FTreeTools: TCWSHelpToolRow;
     FTextTools: TCWSHelpToolRow;
+    FFindBar: TCWSHelpFindBar;
     FSplitLeft: TCWSHelpEditorSplitter;
     FSplitProperties: TCWSHelpEditorSplitter;
     FSplitPreview: TCWSHelpEditorSplitter;
-    FSplitIssues: TCWSHelpEditorSplitter;
+    FSplitBottom: TCWSHelpEditorSplitter;
     FTopic: TCWSHelpTopic;
     /// Text of FTopic; nil for a group or a file that cannot be read.
     FBuffer: TCWSHelpTextBuffer;
@@ -84,7 +93,14 @@ type
     FLayingOut: Boolean;
     FRecentChanged: Boolean;
     FIssues: TArray<TCWSHelpIssue>;
-    FIssuesHeight: Single;
+    FBottomPane: TBottomPane;
+    FBottomHeight: Single;
+    /// Matches in the text that is shown, for the options of the find bar.
+    FMatches: TArray<Integer>;
+    FMatchesValid: Boolean;
+    FResults: TCWSHelpSearchResult;
+    /// The texts are still as they were when they were searched.
+    FResultsValid: Boolean;
     /// Size of the pane when its splitter was pressed.
     FPressedSize: Single;
     { Set-up }
@@ -116,17 +132,38 @@ type
     procedure ExportProject;
     procedure CheckProject;
     procedure ShowIssues;
-    procedure ShowIssuesPane(AVisible: Boolean);
+    procedure ShowBottomPane(APane: TBottomPane);
+    function BottomTable: TCWSFMXTableView;
     procedure OpenIssue;
     procedure ShowAbout;
+    { Find and replace }
+    procedure ShowFindBar(AReplace: Boolean);
+    procedure CloseFindBar;
+    procedure FindBarSize(Sender: TObject);
+    procedure FindOptionsChange(Sender: TObject);
+    procedure FindSubmit(Sender: TObject);
+    procedure ReplaceOne(Sender: TObject);
+    procedure ReplaceAll(Sender: TObject);
+    procedure ReplaceAllTopics;
+    procedure TextsChanged;
+    procedure NeedMatches;
+    procedure UpdateFindCount;
+    procedure SelectMatch(AIndex: Integer);
+    procedure FindNext(ABackwards: Boolean);
+    procedure FindInTopics;
+    procedure OpenResult;
     { Topic }
     procedure ShowTopic(ATopic: TCWSHelpTopic);
     procedure GoTopic(ATopic: TCWSHelpTopic; const AAnchor: string = '');
+    procedure StoreView;
     procedure LoadTopicText;
     procedure SyncText;
     procedure FlushText;
     function CommitProperties: Boolean;
     function ConfirmFileChange(const AData: TCWSHelpTopicData; out AMoveText: Boolean): Boolean;
+    /// <summary>What to do with links to a topic that gets another id or file; False =
+    /// cancelled.</summary>
+    function ConfirmLinks(const APlan: TCWSHelpLinkPlan; out AUpdate: Boolean): Boolean;
     /// <summary>Takes over text and properties; False when the properties are not
     /// valid (the problem is shown).</summary>
     function CommitInput: Boolean;
@@ -191,9 +228,20 @@ const
   MinLeftWidth = 270;
   MinTreeHeight = 110;
   MinPropertiesHeight = 270;
-  MinIssuesHeight = 80;
+  MinBottomHeight = 80;
   MinTextHeight = 100;
+  MaxResults = 1000;
   GroupText = '*A group without text. Enter a file name to give it a page.*';
+
+function CountOf(ACount: Integer; const AWord: string): string;
+begin
+  Result := ACount.ToString + ' ' + AWord;
+  if ACount <> 1 then
+    if AWord.EndsWith('ch') then
+      Result := Result + 'es'
+    else
+      Result := Result + 's';
+end;
 
 { Set-up }
 
@@ -206,7 +254,7 @@ begin
     LValue := '';
   FSettings := TCWSHelpEditorSettings.Create(LValue);
   FSettings.Load;
-  FIssuesHeight := 160;
+  FBottomHeight := 160;
   FCommands := TCWSHelpCommands.Create(Self);
   FCommands.OnExecute := CommandExecute;
   if SwitchValue('light', LValue) then
@@ -275,9 +323,20 @@ begin
   FTextTools := TCWSHelpToolRow.Create(Self);
   FTextTools.Parent := PaneRight;
 
+  FFindBar := TCWSHelpFindBar.Create(Self);
+  FFindBar.Visible := False;
+  FFindBar.Parent := PaneRight;
+  FFindBar.TabOrder := 1;
+  FFindBar.AddCommands(FCommands);
+  FFindBar.OnSizeChange := FindBarSize;
+  FFindBar.OnOptionsChange := FindOptionsChange;
+  FFindBar.OnSubmit := FindSubmit;
+  FFindBar.OnReplace := ReplaceOne;
+  FFindBar.OnReplaceAll := ReplaceAll;
+
   FMemo := TCWSHelpTextEditor.Create(Self);
   FMemo.Parent := PaneRight;
-  FMemo.TabOrder := 1;
+  FMemo.TabOrder := 2;
   FMemo.PopupMenu := MenuText;
   FMemo.Memo.PopupMenu := MenuText;
   FMemo.OnTextChange := MemoChange;
@@ -293,8 +352,8 @@ begin
   FSplitLeft := NewSplitter(Body, True);
   FSplitProperties := NewSplitter(PaneLeft, False);
   FSplitPreview := NewSplitter(PaneRight, True);
-  FSplitIssues := NewSplitter(PaneRight, False);
-  FSplitIssues.Visible := False;
+  FSplitBottom := NewSplitter(PaneRight, False);
+  FSplitBottom.Visible := False;
 end;
 
 procedure TMainForm.BuildMenus;
@@ -310,12 +369,13 @@ procedure TMainForm.BuildMenus;
 begin
   AddMenu('&File', [ecNew, ecOpen, ecRecent, ecSave, ecLine, ecTitle, ecCheck, ecExport, ecLine,
     ecExit]);
-  AddMenu('&Edit', [ecUndo, ecRedo, ecLine, ecCut, ecCopy, ecPaste, ecSelectAll]);
+  AddMenu('&Edit', [ecUndo, ecRedo, ecLine, ecCut, ecCopy, ecPaste, ecSelectAll,
+    ecLine, ecFind, ecReplace, ecFindNext, ecFindPrevious]);
   AddMenu('&Topic', [ecAddTopic, ecAddChild, ecAddGroup, ecLine, ecRemove, ecLine, ecMoveUp,
     ecMoveDown, ecOutdent, ecIndent]);
   AddMenu('&Insert', [ecHeading1, ecHeading2, ecHeading3, ecLine, ecBold, ecItalic, ecCode,
     ecLine, ecLink, ecTopicLink, ecImage, ecLine, ecBullets, ecNumbers, ecTable]);
-  AddMenu('&View', [ecWordWrap, ecIssues]);
+  AddMenu('&View', [ecWordWrap, ecLine, ecIssues, ecResults]);
   AddMenu('&Help', [ecAbout]);
   FCommands.FillMenu(MenuText, [ecUndo, ecRedo, ecLine, ecCut, ecCopy, ecPaste, ecLine,
     ecSelectAll]);
@@ -496,8 +556,10 @@ begin
   FCommands.Enabled[ecTitle] := LOpen;
   FCommands.Enabled[ecCheck] := LOpen;
   FCommands.Enabled[ecExport] := LOpen;
-  FCommands.Checked[ecIssues] := TableIssues.Visible;
+  FCommands.Checked[ecIssues] := FBottomPane = bpIssues;
   FCommands.Enabled[ecIssues] := LOpen;
+  FCommands.Checked[ecResults] := FBottomPane = bpResults;
+  FCommands.Enabled[ecResults] := LOpen;
   FCommands.Enabled[ecAddTopic] := LOpen;
   FCommands.Enabled[ecAddGroup] := LOpen;
   FCommands.Enabled[ecAddChild] := LTopic;
@@ -512,6 +574,9 @@ begin
   FCommands.Enabled[ecCopy] := FBuffer <> nil;
   FCommands.Enabled[ecPaste] := LText;
   FCommands.Enabled[ecSelectAll] := FBuffer <> nil;
+  for LCommand := ecFind to ecFindPrevious do
+    FCommands.Enabled[LCommand] := LOpen;
+  FFindBar.AllowReplace(LText, LText or (LOpen and FFindBar.AllTopics));
   for LCommand := ecHeading1 to ecTable do
     FCommands.Enabled[LCommand] := LText;
   FCommands.Checked[ecWordWrap] := FMemo.Wrap;
@@ -545,7 +610,20 @@ begin
     ecImage: InsertImage;
     ecHeading1..ecLink, ecBullets, ecNumbers, ecTable: FormatText(ACommand);
     ecWordWrap: FMemo.Wrap := not FMemo.Wrap;
-    ecIssues: ShowIssuesPane(not TableIssues.Visible);
+    ecIssues:
+      if FBottomPane = bpIssues then
+        ShowBottomPane(bpNone)
+      else
+        ShowBottomPane(bpIssues);
+    ecResults:
+      if FBottomPane = bpResults then
+        ShowBottomPane(bpNone)
+      else
+        ShowBottomPane(bpResults);
+    ecFind: ShowFindBar(False);
+    ecReplace: ShowFindBar(True);
+    ecFindNext, ecFindPrevious: FindNext(ACommand = ecFindPrevious);
+    ecCloseFind: CloseFindBar;
     ecAbout: ShowAbout;
   end;
 end;
@@ -576,6 +654,14 @@ begin
       FCommands.Execute(LCommand);
       Exit;
     end;
+    if (Key = vkEscape) and (Shift = []) and FFindBar.Visible and
+      (FFindBar.WantsEscape or FMemo.Memo.IsFocused) then
+    begin
+      Key := 0;
+      KeyChar := #0;
+      CloseFindBar;
+      Exit;
+    end;
     // Tab moves the focus before a control gets it
     if (Key = vkTab) and (Shift - [ssShift] = []) and FMemo.Memo.IsFocused and
       not FMemo.ReadOnly then
@@ -594,7 +680,7 @@ end;
 /// <summary>Places all panes in one pass, so that the window is painted once.</summary>
 procedure TMainForm.LayoutPanes;
 var
-  LWidth, LHeight, LLeft, LTop, LProperties, LRight, LIssues, LPreview, LText: Single;
+  LWidth, LHeight, LLeft, LTop, LProperties, LRight, LBottom, LPreview, LText: Single;
 begin
   if not FReady or FLayingOut then
     Exit;
@@ -628,24 +714,30 @@ begin
 
     // right
     FTextTools.SetBounds(0, 0, LRight, ToolRowHeight);
-    LText := LHeight - ToolRowHeight;
-    if TableIssues.Visible then
+    LTop := ToolRowHeight;
+    if FFindBar.Visible then
     begin
-      LIssues := EnsureRange(FIssuesHeight, MinIssuesHeight, Max(MinIssuesHeight,
-        LText - FSplitIssues.Thickness - MinTextHeight));
-      TableIssues.SetBounds(0, LHeight - LIssues, LRight, LIssues);
-      FSplitIssues.SetBounds(0, LHeight - LIssues - FSplitIssues.Thickness, LRight,
-        FSplitIssues.Thickness);
-      LText := Max(0, FSplitIssues.Position.Y - ToolRowHeight);
+      FFindBar.SetBounds(0, LTop, LRight, FFindBar.HeightFor(LRight));
+      LTop := LTop + FFindBar.Height + PaneMargin;
+    end;
+    LText := Max(0, LHeight - LTop);
+    if BottomTable <> nil then
+    begin
+      LBottom := EnsureRange(FBottomHeight, MinBottomHeight, Max(MinBottomHeight,
+        LText - FSplitBottom.Thickness - MinTextHeight));
+      BottomTable.SetBounds(0, LHeight - LBottom, LRight, LBottom);
+      FSplitBottom.SetBounds(0, LHeight - LBottom - FSplitBottom.Thickness, LRight,
+        FSplitBottom.Thickness);
+      LText := Max(0, FSplitBottom.Position.Y - LTop);
     end;
     // the preview keeps its part of the width
     LPreview := Round(EnsureRange((LRight - FSplitPreview.Thickness) *
       FSettings.PreviewPercent / 100, MinPaneWidth, Max(MinPaneWidth,
       LRight - FSplitPreview.Thickness - MinPaneWidth)));
-    PanePreview.SetBounds(LRight - LPreview, ToolRowHeight, LPreview, LText);
-    FSplitPreview.SetBounds(LRight - LPreview - FSplitPreview.Thickness, ToolRowHeight,
+    PanePreview.SetBounds(LRight - LPreview, LTop, LPreview, LText);
+    FSplitPreview.SetBounds(LRight - LPreview - FSplitPreview.Thickness, LTop,
       FSplitPreview.Thickness, LText);
-    FMemo.SetBounds(0, ToolRowHeight, Max(0, FSplitPreview.Position.X), LText);
+    FMemo.SetBounds(0, LTop, Max(0, FSplitPreview.Position.X), LText);
   finally
     FLayingOut := False;
   end;
@@ -667,8 +759,8 @@ begin
     FPressedSize := PaneLeft.Width
   else if Sender = FSplitProperties then
     FPressedSize := PaneProperties.Height
-  else if Sender = FSplitIssues then
-    FPressedSize := TableIssues.Height
+  else if Sender = FSplitBottom then
+    FPressedSize := BottomTable.Height
   else
     FPressedSize := PanePreview.Width;
 end;
@@ -680,8 +772,8 @@ begin
       Max(MinLeftWidth, Round(Body.Width) - 2 * MinPaneWidth - 4 * PaneMargin))
   else if Sender = FSplitProperties then
     FSettings.PropertiesHeight := Max(MinPropertiesHeight, Round(FPressedSize - ADistance))
-  else if Sender = FSplitIssues then
-    FIssuesHeight := FPressedSize - ADistance
+  else if Sender = FSplitBottom then
+    FBottomHeight := FPressedSize - ADistance
   else
     FSettings.PreviewPercent := EnsureRange(Round((FPressedSize - ADistance) * 100 /
       Max(1, PaneRight.Width - FSplitPreview.Thickness)), 10, 90);
@@ -695,10 +787,13 @@ begin
   TimerPreview.Enabled := False;
   FTopic := nil;
   FBuffer := nil;
+  FMemo.History := nil;
   FTextChanged := False;
   FIssues := nil;
   TableIssues.Clear;
-  ShowIssuesPane(False);
+  FResults := Default(TCWSHelpSearchResult);
+  TableResults.Clear;
+  ShowBottomPane(bpNone);
   if FModel.IsOpen then
   begin
     FSettings.AddRecent(FModel.Folder);
@@ -914,10 +1009,22 @@ begin
   ShowIssues;
 end;
 
-procedure TMainForm.ShowIssuesPane(AVisible: Boolean);
+function TMainForm.BottomTable: TCWSFMXTableView;
 begin
-  TableIssues.Visible := AVisible;
-  FSplitIssues.Visible := AVisible;
+  case FBottomPane of
+    bpIssues: Result := TableIssues;
+    bpResults: Result := TableResults;
+  else
+    Result := nil;
+  end;
+end;
+
+procedure TMainForm.ShowBottomPane(APane: TBottomPane);
+begin
+  FBottomPane := APane;
+  TableIssues.Visible := APane = bpIssues;
+  TableResults.Visible := APane = bpResults;
+  FSplitBottom.Visible := APane <> bpNone;
   LayoutPanes;
 end;
 
@@ -946,7 +1053,7 @@ begin
   finally
     TableIssues.EndUpdate;
   end;
-  ShowIssuesPane(True);
+  ShowBottomPane(bpIssues);
   if FIssues = nil then
     ShowMessageText('No issues found.')
   else
@@ -989,11 +1096,333 @@ begin
   OpenIssue;
 end;
 
+{ Find and replace }
+
+procedure TMainForm.ShowFindBar(AReplace: Boolean);
+var
+  LStart, LLength: Integer;
+  LText: string;
+begin
+  LText := '';
+  if FBuffer <> nil then
+  begin
+    FMemo.GetSelection(LStart, LLength);
+    LText := FMemo.Plain.Substring(LStart, LLength);
+    if LText.Contains(#10) then
+      LText := '';
+  end;
+  FFindBar.ReplaceVisible := AReplace;
+  FFindBar.Visible := True;
+  LayoutPanes;
+  // the text has less room now
+  if LText <> '' then
+    FMemo.Select(LStart, LLength);
+  FFindBar.Activate(LText);
+  FMatchesValid := False;
+  UpdateFindCount;
+end;
+
+procedure TMainForm.CloseFindBar;
+begin
+  FFindBar.Visible := False;
+  LayoutPanes;
+  FMemo.SetFocus;
+end;
+
+procedure TMainForm.FindBarSize(Sender: TObject);
+begin
+  LayoutPanes;
+end;
+
+/// <summary>What was found before is not up to date any more.</summary>
+procedure TMainForm.TextsChanged;
+begin
+  FMatchesValid := False;
+  FResultsValid := False;
+end;
+
+procedure TMainForm.NeedMatches;
+begin
+  if FMatchesValid then
+    Exit;
+  FMatches := nil;
+  if FBuffer <> nil then
+    FMatches := TCWSHelpSearch.FindAll(FMemo.Plain, FFindBar.Options);
+  FMatchesValid := True;
+end;
+
+procedure TMainForm.UpdateFindCount;
+var
+  LStart, LLength, LIndex: Integer;
+  LText: string;
+begin
+  if not FReady or not FFindBar.Visible then
+    Exit;
+  LText := '';
+  if FFindBar.Options.Text <> '' then
+    if FFindBar.AllTopics then
+    begin
+      if FResultsValid and (FResults.Options = FFindBar.Options) then
+        LText := Format('%d in %d', [FResults.HitCount, FResults.TopicCount]);
+    end
+    else
+    begin
+      NeedMatches;
+      LText := 'No matches';
+      if FMatches <> nil then
+      begin
+        FMemo.GetSelection(LStart, LLength);
+        LIndex := TCWSHelpSearch.IndexOf(FMatches, FFindBar.Options, LStart, LLength);
+        if LIndex >= 0 then
+          LText := Format('%d / %d', [LIndex + 1, Length(FMatches)])
+        else
+          LText := Format('- / %d', [Length(FMatches)]);
+      end;
+    end;
+  FFindBar.CountText := LText;
+end;
+
+procedure TMainForm.SelectMatch(AIndex: Integer);
+begin
+  FMemo.Select(FMatches[AIndex], FFindBar.Options.Text.Length);
+  UpdateFindCount;
+end;
+
+/// <summary>Search while typing: the match at the caret or the next one.</summary>
+procedure TMainForm.FindOptionsChange(Sender: TObject);
+var
+  LStart, LLength, LIndex: Integer;
+begin
+  FMatchesValid := False;
+  if not FFindBar.AllTopics and (FBuffer <> nil) then
+  begin
+    NeedMatches;
+    if FMatches <> nil then
+    begin
+      FMemo.GetSelection(LStart, LLength);
+      LIndex := TCWSHelpSearch.Next(FMatches, FFindBar.Options, LStart, 0, False);
+      SelectMatch(Max(0, LIndex));
+    end;
+  end;
+  UpdateFindCount;
+end;
+
+procedure TMainForm.FindSubmit(Sender: TObject);
+begin
+  if FFindBar.AllTopics and
+    not (FResultsValid and (FResults.Options = FFindBar.Options)) then
+    FindInTopics
+  else
+    FindNext(False);
+end;
+
+procedure TMainForm.FindNext(ABackwards: Boolean);
+var
+  LStart, LLength, LIndex: Integer;
+  LTopic: TCWSHelpTopic;
+  LRound: Boolean;
+begin
+  if FFindBar.Options.Text = '' then
+  begin
+    ShowFindBar(FFindBar.Visible and FFindBar.ReplaceVisible);
+    Exit;
+  end;
+  FlushText;
+  NeedMatches;
+  FMemo.GetSelection(LStart, LLength);
+  LIndex := TCWSHelpSearch.Next(FMatches, FFindBar.Options, LStart, LLength, ABackwards);
+  LRound := False;
+  if (LIndex < 0) and FFindBar.AllTopics then
+  begin
+    LTopic := FModel.NextTopicWith(FTopic, FFindBar.Options, ABackwards);
+    if (LTopic <> nil) and (LTopic <> FTopic) and not ((FTopic <> nil) and
+      SameText(LTopic.FileName, FTopic.FileName)) then
+    begin
+      GoTopic(LTopic);
+      if FTopic <> LTopic then
+        Exit; // the properties need a correction first
+      NeedMatches;
+      LRound := True;
+    end;
+  end;
+  if FMatches = nil then
+  begin
+    UpdateFindCount;
+    ShowMessageText(Format('"%s" was not found.', [FFindBar.Options.Text]));
+    Exit;
+  end;
+  if LIndex < 0 then
+  begin
+    if not LRound then
+      ShowMessageText('The search went on at the other end of the text.');
+    LIndex := 0;
+    if ABackwards then
+      LIndex := High(FMatches);
+  end
+  else
+    ShowMessageText('');
+  SelectMatch(LIndex);
+end;
+
+procedure TMainForm.ReplaceOne(Sender: TObject);
+var
+  LStart, LLength: Integer;
+  LEdit: TCWSHelpTextEdit;
+begin
+  if not CanEditText or (FFindBar.Options.Text = '') then
+    Exit;
+  NeedMatches;
+  FMemo.GetSelection(LStart, LLength);
+  if TCWSHelpSearch.IndexOf(FMatches, FFindBar.Options, LStart, LLength) >= 0 then
+  begin
+    LEdit.Start := LStart;
+    LEdit.Count := LLength;
+    LEdit.NewText := FFindBar.NewText;
+    LEdit.SelStart := LStart + LEdit.NewText.Length;
+    LEdit.SelLength := 0;
+    FMemo.ApplyEdit(LEdit);
+  end;
+  FindNext(False);
+end;
+
+procedure TMainForm.ReplaceAll(Sender: TObject);
+var
+  LItems: TArray<TCWSHelpReplacement>;
+  LStart, LLength: Integer;
+  LScroll: TPointF;
+begin
+  if FFindBar.Options.Text = '' then
+    Exit;
+  if FFindBar.AllTopics then
+  begin
+    ReplaceAllTopics;
+    Exit;
+  end;
+  if not CanEditText then
+    Exit;
+  LItems := TCWSHelpSearch.ReplaceAll(FMemo.Plain, FFindBar.Options, FFindBar.NewText);
+  if LItems <> nil then
+  begin
+    LScroll := FMemo.Scroll;
+    FMemo.GetSelection(LStart, LLength);
+    FMemo.ApplyEdit(TCWSHelpMarkdown.Merge(FMemo.Plain, LItems, LStart, LLength));
+    FMemo.Scroll := LScroll;
+  end;
+  UpdateFindCount;
+  ShowMessageText(CountOf(Length(LItems), 'match') + ' replaced.');
+end;
+
+procedure TMainForm.ReplaceAllTopics;
+var
+  LFound: TCWSHelpSearchResult;
+  LText, LNote: string;
+  LCount: Integer;
+begin
+  FlushText;
+  LFound := FModel.SearchTopics(FFindBar.Options, 0);
+  LNote := '';
+  if LFound.ReadOnlyFiles <> nil then
+    LNote := sLineBreak + sLineBreak + 'Read-only, these files keep their matches: ' +
+      string.Join(', ', LFound.ReadOnlyFiles) + '.';
+  if LFound.FailedFiles <> nil then
+    LNote := LNote + sLineBreak + sLineBreak + 'These files cannot be read: ' +
+      string.Join(', ', LFound.FailedFiles) + '.';
+  if LFound.EditableHitCount = 0 then
+  begin
+    CWSHelpShowMessage(Self, 'Nothing to replace', Format('"%s" was not found in a topic ' +
+      'that can be changed.', [FFindBar.Options.Text]) + LNote);
+    Exit;
+  end;
+  LText := Format('"%s" becomes "%s". The files are written with the next Save.',
+    [FFindBar.Options.Text, FFindBar.NewText]);
+  if CWSHelpAsk(Self, Format('Replace %s in %s?', [CountOf(LFound.EditableHitCount, 'match'),
+    CountOf(LFound.EditableTopicCount, 'topic')]), LText + LNote, ['Replace', 'Cancel']) <> 0
+  then
+    Exit;
+  StoreView;
+  LCount := FModel.ReplaceInTopics(FFindBar.Options, FFindBar.NewText);
+  TextsChanged;
+  SyncText;
+  UpdateCaptions;
+  UpdateFindCount;
+  ShowMessageText(CountOf(LCount, 'match') + ' replaced in ' +
+    CountOf(LFound.EditableTopicCount, 'topic') + '.');
+end;
+
+procedure TMainForm.FindInTopics;
+var
+  LHit: TCWSHelpSearchHit;
+  LText: string;
+begin
+  if FFindBar.Options.Text = '' then
+    Exit;
+  FlushText;
+  FResults := FModel.SearchTopics(FFindBar.Options, MaxResults);
+  FResultsValid := True;
+  TableResults.BeginUpdate;
+  try
+    TableResults.Clear;
+    for LHit in FResults.Hits do
+      TableResults.AddRow([LHit.Topic.Title, LHit.Line.ToString, LHit.LineText]);
+  finally
+    TableResults.EndUpdate;
+  end;
+  ShowBottomPane(bpResults);
+  UpdateFindCount;
+  LText := CountOf(FResults.HitCount, 'match') + ' in ' +
+    CountOf(FResults.TopicCount, 'topic') + '.';
+  if FResults.HitCount > Length(FResults.Hits) then
+    LText := LText + Format(' The list has the first %d.', [Length(FResults.Hits)]);
+  if FResults.FailedFiles <> nil then
+    LText := LText + ' Not read: ' + string.Join(', ', FResults.FailedFiles);
+  ShowMessageText(LText);
+end;
+
+procedure TMainForm.OpenResult;
+var
+  LHit: TCWSHelpSearchHit;
+  LStart, LBest: Integer;
+begin
+  if not InRange(TableResults.SelectedRow, 0, High(FResults.Hits)) then
+    Exit;
+  LHit := FResults.Hits[TableResults.SelectedRow];
+  if not FModel.HasTopic(LHit.Topic) then
+    Exit;
+  GoTopic(LHit.Topic);
+  if (FTopic <> LHit.Topic) or (FBuffer = nil) then
+    Exit;
+  // the text may have changed since the search: the nearest match then
+  LBest := -1;
+  for LStart in TCWSHelpSearch.FindAll(FMemo.Plain, FResults.Options) do
+    if (LBest < 0) or (Abs(LStart - LHit.Start) < Abs(LBest - LHit.Start)) then
+      LBest := LStart;
+  if LBest >= 0 then
+    FMemo.Select(LBest, FResults.Options.Text.Length)
+  else
+    ShowMessageText('The text has no such match any more.');
+  FMemo.SetFocus;
+end;
+
+procedure TMainForm.TableResultsDblClick(Sender: TObject);
+begin
+  OpenResult;
+end;
+
+procedure TMainForm.TableResultsKeyDown(Sender: TObject; var Key: Word;
+  var KeyChar: WideChar; Shift: TShiftState);
+begin
+  if Key <> vkReturn then
+    Exit;
+  Key := 0;
+  OpenResult;
+end;
+
 { Topic }
 
 /// <summary>Shows ATopic in all panes; its input has been taken over before.</summary>
 procedure TMainForm.ShowTopic(ATopic: TCWSHelpTopic);
 begin
+  StoreView;
   FTopic := ATopic;
   if ATopic = nil then
     FFrame.Clear
@@ -1002,6 +1431,7 @@ begin
   LoadTopicText;
   UpdatePreview;
   UpdateStatus;
+  UpdateFindCount;
   // a context menu may open before the next idle time
   if FReady then
     UpdateCommands;
@@ -1016,13 +1446,24 @@ begin
     FViewer.ScrollToAnchor(AAnchor);
 end;
 
+/// <summary>Selection and place of the text that is shown: they come back with it.</summary>
+procedure TMainForm.StoreView;
+var
+  LView: TCWSHelpTextView;
+begin
+  if FBuffer = nil then
+    Exit;
+  FMemo.GetSelection(LView.SelStart, LView.SelLength);
+  LView.ScrollX := FMemo.Scroll.X;
+  LView.ScrollY := FMemo.Scroll.Y;
+  FBuffer.View := LView;
+end;
+
 procedure TMainForm.LoadTopicText;
 var
-  LText: string;
   LExact: Boolean;
 begin
   FBuffer := nil;
-  LText := '';
   try
     FBuffer := FModel.Buffer(FTopic);
   except
@@ -1030,8 +1471,14 @@ begin
       ShowMessageText(E.Message);
   end;
   if FBuffer <> nil then
-    LText := FBuffer.Text;
-  LExact := FMemo.LoadText(LText);
+  begin
+    LExact := FMemo.LoadText(FBuffer.Text, FBuffer.History);
+    FMemo.Select(FBuffer.View.SelStart, FBuffer.View.SelLength);
+    FMemo.Scroll := PointF(FBuffer.View.ScrollX, FBuffer.View.ScrollY);
+  end
+  else
+    LExact := FMemo.LoadText('', nil);
+  FMatchesValid := False;
   FTextChanged := False;
   FMemo.ReadOnly := (FBuffer = nil) or FBuffer.ReadOnly or not LExact;
   UpdateMemoColor;
@@ -1039,11 +1486,10 @@ begin
     ShowMessageText('Read-only: the file has characters that the editor cannot keep.');
 end;
 
-/// <summary>After changes in the model: shows its text when it is another one and
-/// keeps the undo steps otherwise.</summary>
+/// <summary>After changes in the model: shows its text when it is another one. The
+/// caller has called StoreView before the changes.</summary>
 procedure TMainForm.SyncText;
 var
-  LStart, LLength: Integer;
   LBuffer: TCWSHelpTextBuffer;
 begin
   try
@@ -1053,12 +1499,14 @@ begin
       LBuffer := nil; // LoadTopicText reports it
   end;
   if (LBuffer <> nil) and (FBuffer <> nil) and (FMemo.Plain = LBuffer.Text) then
-    FBuffer := LBuffer
+  begin
+    FBuffer := LBuffer;
+    FMemo.History := LBuffer.History;
+  end
   else
   begin
-    FMemo.GetSelection(LStart, LLength);
     LoadTopicText;
-    FMemo.Select(LStart, 0);
+    TextsChanged;
   end;
   UpdatePreview;
   UpdateStatus;
@@ -1106,12 +1554,43 @@ begin
   end;
 end;
 
+function TMainForm.ConfirmLinks(const APlan: TCWSHelpLinkPlan;
+  out AUpdate: Boolean): Boolean;
+var
+  LSkipped: string;
+begin
+  AUpdate := False;
+  Result := True;
+  if APlan.IsEmpty then
+    Exit;
+  LSkipped := '';
+  if APlan.SkippedFiles <> nil then
+    LSkipped := 'Links in these files cannot be changed here: ' +
+      string.Join(', ', APlan.SkippedFiles) + '.';
+  if APlan.Edits = nil then
+    Exit(CWSHelpAsk(Self, 'Links to the topic stay as they are', LSkipped +
+      ' They may lead nowhere afterwards.', ['Continue', 'Cancel']) = 0);
+  if LSkipped <> '' then
+    LSkipped := sLineBreak + sLineBreak + LSkipped;
+  case CWSHelpAsk(Self, Format('Update %s in %s?', [CountOf(APlan.LinkCount, 'link'),
+    CountOf(Length(APlan.Edits), 'topic')]), 'They depend on the id or the file name that ' +
+    'changes, and may lead nowhere when they are left. The files are written with the next ' +
+    'Save.' + LSkipped, ['Update', 'Leave', 'Cancel']) of
+    0: AUpdate := True;
+    1: ;
+  else
+    Result := False;
+  end;
+end;
+
 function TMainForm.CommitProperties: Boolean;
 var
   LData: TCWSHelpTopicData;
   LField: TCWSHelpTopicField;
   LMessage: string;
-  LMoveText: Boolean;
+  LMoveText, LUpdate: Boolean;
+  LPlan: TCWSHelpLinkPlan;
+  LMissed: TArray<string>;
 begin
   if (FTopic = nil) or not FFrame.Modified then
     Exit(True);
@@ -1125,11 +1604,24 @@ begin
   FlushText;
   if not ConfirmFileChange(LData, LMoveText) then
     Exit(False);
+  LMissed := nil;
   try
+    LPlan := FModel.PlanLinks(FTopic, LData, LMoveText);
+    if not ConfirmLinks(LPlan, LUpdate) then
+      Exit(False);
+    // the buffer that is shown may be freed
+    StoreView;
+    FMemo.History := nil;
     FModel.Apply(FTopic, LData, LMoveText);
+    if LUpdate then
+    begin
+      LMissed := FModel.ApplyLinks(LPlan);
+      TextsChanged;
+    end;
   except
     on E: Exception do
     begin
+      SyncText;
       CWSHelpShowMessage(Self, 'The properties could not be changed', E.Message);
       Exit(False);
     end;
@@ -1137,6 +1629,12 @@ begin
   FFrame.Load(FModel.ReadTopic(FTopic));
   SyncText;
   UpdateCaptions;
+  if LMissed <> nil then
+    CWSHelpShowMessage(Self, 'Some links could not be updated', 'These files were changed by ' +
+      'another program in the meantime: ' + string.Join(', ', LMissed))
+  else if LUpdate then
+    ShowMessageText(CountOf(LPlan.LinkCount, 'link') + ' updated in ' +
+      CountOf(Length(LPlan.Edits), 'topic') + '.');
   Result := True;
 end;
 
@@ -1164,6 +1662,7 @@ end;
 procedure TMainForm.MemoChange(Sender: TObject);
 begin
   FTextChanged := True;
+  TextsChanged;
   // starts again with every key
   TimerPreview.Enabled := False;
   TimerPreview.Enabled := True;
@@ -1177,6 +1676,7 @@ begin
   FlushText;
   UpdatePreview;
   UpdateCaptions;
+  UpdateFindCount;
 end;
 
 procedure TMainForm.FormActivate(Sender: TObject);
@@ -1184,7 +1684,10 @@ begin
   // shows what another program did to a file without unsaved changes
   if FReady and FModel.IsOpen and (FTopic <> nil) and not FTextChanged and
     not CWSHelpDialogOpen then
+  begin
+    StoreView;
     SyncText;
+  end;
 end;
 
 { Text commands }
@@ -1539,7 +2042,10 @@ begin
     LText := Format('Ln %d, Col %d', [LLine, LColumn]);
   end;
   if StatusCaret.Text <> LText then
+  begin
     StatusCaret.Text := LText;
+    UpdateFindCount;
+  end;
 end;
 
 procedure TMainForm.ShowMessageText(const AText: string);

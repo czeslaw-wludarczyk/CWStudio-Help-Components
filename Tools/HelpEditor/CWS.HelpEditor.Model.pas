@@ -14,7 +14,8 @@ interface
 uses
   System.SysUtils, System.Classes, System.Generics.Collections,
   CWS.Help.Core.Document, CWS.Help.Core.Content, CWS.Help.Core.Project,
-  CWS.Help.Core.Check, CWS.HelpEditor.Buffer;
+  CWS.Help.Core.Check, CWS.HelpEditor.Buffer, CWS.HelpEditor.Markdown,
+  CWS.HelpEditor.Search, CWS.HelpEditor.Links;
 
 type
   TCWSHelpTopicField = (htfTitle, htfId, htfFile, htfContexts, htfKeywords);
@@ -45,6 +46,48 @@ type
   TCWSHelpConflictAnswer = (hcaOverwrite, hcaSkip, hcaCancel);
   /// <summary>Asked for a file that was changed by another program.</summary>
   TCWSHelpConflictFunc = reference to function(const AFileName: string): TCWSHelpConflictAnswer;
+
+  /// <summary>A match in one of the topics.</summary>
+  TCWSHelpSearchHit = record
+    Topic: TCWSHelpTopic;
+    Start: Integer;
+    /// From 1.
+    Line: Integer;
+    /// The part of the line around the match.
+    LineText: string;
+  end;
+
+  TCWSHelpSearchResult = record
+    Options: TCWSHelpSearchOptions;
+    /// Not more than the limit of the search.
+    Hits: TArray<TCWSHelpSearchHit>;
+    HitCount: Integer;
+    TopicCount: Integer;
+    /// Without the texts that cannot be changed.
+    EditableHitCount: Integer;
+    EditableTopicCount: Integer;
+    /// Files with matches that cannot be changed.
+    ReadOnlyFiles: TArray<string>;
+    /// Files that were not searched.
+    FailedFiles: TArray<string>;
+  end;
+
+  /// <summary>New link targets for one text.</summary>
+  TCWSHelpLinkEdit = record
+    Topic: TCWSHelpTopic;
+    OldText: string;
+    Replacements: TArray<TCWSHelpReplacement>;
+  end;
+
+  /// <summary>What has to change in the texts when a topic gets another id or file
+  /// name.</summary>
+  TCWSHelpLinkPlan = record
+    Edits: TArray<TCWSHelpLinkEdit>;
+    LinkCount: Integer;
+    /// Files with links to the topic that cannot be changed.
+    SkippedFiles: TArray<string>;
+    function IsEmpty: Boolean;
+  end;
 
   TCWSHelpEditorModel = class
   private
@@ -77,6 +120,12 @@ type
       out AMessage: string): Boolean;
     function ValidateFile(ATopic: TCWSHelpTopic; const AFileName: string;
       out AMessage: string): Boolean;
+    function TryBuffer(ATopic: TCWSHelpTopic): TCWSHelpTextBuffer;
+    function TextTopics: TArray<TCWSHelpTopic>;
+    function LinkFunc(ATopic, AIn: TCWSHelpTopic; const ANewId, ANewFile,
+      AInFile: string): TCWSHelpUrlFunc;
+    procedure PlanText(ATopic: TCWSHelpTopic; const AFunc: TCWSHelpUrlFunc;
+      var APlan: TCWSHelpLinkPlan);
   public
     constructor Create;
     destructor Destroy; override;
@@ -145,6 +194,30 @@ type
       out ALinked: TCWSHelpTopic; out AAnchor: string): Boolean;
     /// <summary>Headings of the text in memory as "id=title".</summary>
     procedure ListHeadings(ATopic: TCWSHelpTopic; AList: TStrings);
+
+    { Search }
+    /// <summary>All topics in the order of the contents. ALimit = longest list of
+    /// hits.</summary>
+    function SearchTopics(const AOptions: TCWSHelpSearchOptions; ALimit: Integer = MaxInt):
+      TCWSHelpSearchResult;
+    /// <summary>Changes the texts in memory, one undo step for each. Returns the number
+    /// of replacements.</summary>
+    function ReplaceInTopics(const AOptions: TCWSHelpSearchOptions;
+      const ANewText: string): Integer;
+    /// <summary>The next (previous) topic with a match, going round; ATopic itself
+    /// comes last. nil = no match at all.</summary>
+    function NextTopicWith(ATopic: TCWSHelpTopic; const AOptions: TCWSHelpSearchOptions;
+      ABackwards: Boolean): TCWSHelpTopic;
+
+    { Links }
+    /// <summary>Links that follow the topic when Apply gets the same arguments: call it
+    /// before Apply, and ApplyLinks afterwards. Relative links and images of a text that
+    /// moves to another folder are included.</summary>
+    function PlanLinks(ATopic: TCWSHelpTopic; const AData: TCWSHelpTopicData;
+      AMoveText: Boolean = True): TCWSHelpLinkPlan;
+    /// <summary>Changes the texts in memory, one undo step for each. Returns the files
+    /// that were changed in the meantime and stay as they are.</summary>
+    function ApplyLinks(const APlan: TCWSHelpLinkPlan): TArray<string>;
 
     { Files }
     /// <summary>File on disk of a source path. Raises ECWSHelpEditorError for a
@@ -578,6 +651,17 @@ begin
     Result.Load(LName);
 end;
 
+/// <summary>nil when the file cannot be read.</summary>
+function TCWSHelpEditorModel.TryBuffer(ATopic: TCWSHelpTopic): TCWSHelpTextBuffer;
+begin
+  try
+    Result := Buffer(ATopic);
+  except
+    on Exception do
+      Result := nil;
+  end;
+end;
+
 function TCWSHelpEditorModel.TopicModified(ATopic: TCWSHelpTopic): Boolean;
 var
   LBuffer: TCWSHelpTextBuffer;
@@ -1003,6 +1087,361 @@ begin
       end;
   finally
     LDocument.Free;
+  end;
+end;
+
+{ Search }
+
+/// <summary>The topics with a text, every file once.</summary>
+function TCWSHelpEditorModel.TextTopics: TArray<TCWSHelpTopic>;
+var
+  LFiles: TDictionary<string, Boolean>;
+  LIndex: Integer;
+  LTopic: TCWSHelpTopic;
+begin
+  Result := nil;
+  LFiles := TDictionary<string, Boolean>.Create;
+  try
+    for LIndex := 0 to FProject.TopicCount - 1 do
+    begin
+      LTopic := FProject[LIndex];
+      if LTopic.HasContent and LFiles.TryAdd(LTopic.FileName.ToLower, True) then
+        Result := Result + [LTopic];
+    end;
+  finally
+    LFiles.Free;
+  end;
+end;
+
+/// <summary>The line of the match without its indentation; long lines are cut.</summary>
+function LineAround(const AText: string; AStart, ALength: Integer): string;
+const
+  Before = 60;
+  MaxLength = 200;
+var
+  LFrom, LTo: Integer;
+begin
+  LFrom := AText.LastIndexOf(#10, AStart) + 1;
+  if (AStart < AText.Length) and (AText.Chars[AStart] = #10) then
+    LFrom := AStart;
+  LTo := AText.IndexOf(#10, AStart + ALength);
+  if LTo < 0 then
+    LTo := AText.Length;
+  Result := '';
+  if AStart - LFrom > MaxLength - ALength then
+  begin
+    LFrom := AStart - Before;
+    Result := '...';
+  end;
+  Result := Result + AText.Substring(LFrom, LTo - LFrom).Trim;
+  if Result.Length > MaxLength + 3 then
+    Result := Result.Substring(0, MaxLength) + '...';
+end;
+
+function TCWSHelpEditorModel.SearchTopics(const AOptions: TCWSHelpSearchOptions;
+  ALimit: Integer): TCWSHelpSearchResult;
+var
+  LTopic: TCWSHelpTopic;
+  LBuffer: TCWSHelpTextBuffer;
+  LStarts: TArray<Integer>;
+  LHits: TList<TCWSHelpSearchHit>;
+  LHit: TCWSHelpSearchHit;
+  LStart, LPos: Integer;
+begin
+  RequireProject;
+  Result := Default(TCWSHelpSearchResult);
+  Result.Options := AOptions;
+  LHits := TList<TCWSHelpSearchHit>.Create;
+  try
+    for LTopic in TextTopics do
+    begin
+      LBuffer := TryBuffer(LTopic);
+      if LBuffer = nil then
+      begin
+        Result.FailedFiles := Result.FailedFiles + [LTopic.FileName];
+        Continue;
+      end;
+      LStarts := TCWSHelpSearch.FindAll(LBuffer.Text, AOptions);
+      if LStarts = nil then
+        Continue;
+      Inc(Result.HitCount, Length(LStarts));
+      Inc(Result.TopicCount);
+      if LBuffer.ReadOnly then
+        Result.ReadOnlyFiles := Result.ReadOnlyFiles + [LTopic.FileName]
+      else
+      begin
+        Inc(Result.EditableHitCount, Length(LStarts));
+        Inc(Result.EditableTopicCount);
+      end;
+      LHit.Topic := LTopic;
+      LHit.Line := 1;
+      LPos := 1;
+      for LStart in LStarts do
+      begin
+        if LHits.Count >= ALimit then
+          Break;
+        while LPos <= LStart do
+        begin
+          if LBuffer.Text[LPos] = #10 then
+            Inc(LHit.Line);
+          Inc(LPos);
+        end;
+        LHit.Start := LStart;
+        LHit.LineText := LineAround(LBuffer.Text, LStart, AOptions.Text.Length);
+        LHits.Add(LHit);
+      end;
+    end;
+    Result.Hits := LHits.ToArray;
+  finally
+    LHits.Free;
+  end;
+end;
+
+function TCWSHelpEditorModel.ReplaceInTopics(const AOptions: TCWSHelpSearchOptions;
+  const ANewText: string): Integer;
+var
+  LTopic: TCWSHelpTopic;
+  LBuffer: TCWSHelpTextBuffer;
+  LItems: TArray<TCWSHelpReplacement>;
+begin
+  RequireProject;
+  Result := 0;
+  for LTopic in TextTopics do
+  begin
+    LBuffer := TryBuffer(LTopic);
+    if (LBuffer = nil) or LBuffer.ReadOnly then
+      Continue;
+    LItems := TCWSHelpSearch.ReplaceAll(LBuffer.Text, AOptions, ANewText);
+    LBuffer.Replace(LItems);
+    Inc(Result, Length(LItems));
+  end;
+end;
+
+function TCWSHelpEditorModel.NextTopicWith(ATopic: TCWSHelpTopic;
+  const AOptions: TCWSHelpSearchOptions; ABackwards: Boolean): TCWSHelpTopic;
+var
+  LTopics: TArray<TCWSHelpTopic>;
+  LFrom, LIndex, LStep, LCount: Integer;
+  LBuffer: TCWSHelpTextBuffer;
+begin
+  Result := nil;
+  LTopics := TextTopics;
+  LCount := Length(LTopics);
+  LFrom := -1;
+  for LIndex := 0 to LCount - 1 do
+    if (LTopics[LIndex] = ATopic) or ((ATopic <> nil) and
+      SameText(LTopics[LIndex].FileName, ATopic.FileName)) then
+      LFrom := LIndex;
+  if ABackwards and (LFrom < 0) then
+    LFrom := LCount;
+  for LStep := 1 to LCount do
+  begin
+    if ABackwards then
+      LIndex := (LFrom - LStep + LCount) mod LCount
+    else
+      LIndex := (LFrom + LStep) mod LCount;
+    LBuffer := TryBuffer(LTopics[LIndex]);
+    if (LBuffer <> nil) and (TCWSHelpSearch.FindAll(LBuffer.Text, AOptions) <> nil) then
+      Exit(LTopics[LIndex]);
+  end;
+end;
+
+{ Links }
+
+function TCWSHelpLinkPlan.IsEmpty: Boolean;
+begin
+  Result := (Edits = nil) and (SkippedFiles = nil);
+end;
+
+/// <summary>The reference to ATopic in a "topic:" link that it was found by: its id, its
+/// file or its file without the extension.</summary>
+function NewReference(AProject: TCWSHelpProject; ATopic: TCWSHelpTopic;
+  const ARef, ANewId, ANewFile: string; out ANewRef: string): Boolean;
+var
+  LFile: string;
+begin
+  ANewRef := ARef;
+  if SameText(ARef, ATopic.Id) then
+  begin
+    if ANewId <> '' then
+      ANewRef := ANewId;
+  end
+  else if ANewFile = '' then
+    ANewRef := ANewId
+  else
+  begin
+    LFile := TCWSHelpContentSource.NormalizePath(ARef);
+    if not SameText(LFile, ATopic.FileName) and SameText(ExtractFileExt(ANewFile), '.md') then
+    begin
+      ANewRef := ChangeFileExt(ANewFile, '');
+      if AProject.FindTopic(ANewRef) <> nil then
+        ANewRef := ANewFile; // the short name leads somewhere else
+    end
+    else
+      ANewRef := ANewFile;
+    if SameText(ANewRef, LFile) then
+      ANewRef := ARef;
+  end;
+  Result := (ANewRef <> '') and not SameText(ANewRef, ARef);
+end;
+
+/// <summary>Targets in the text of AIn, whose file is AInFile after the change. Everything
+/// is looked up in the project as it is before the change.</summary>
+function TCWSHelpEditorModel.LinkFunc(ATopic, AIn: TCWSHelpTopic; const ANewId, ANewFile,
+  AInFile: string): TCWSHelpUrlFunc;
+var
+  LProject: TCWSHelpProject;
+  LInOld, LOldFile, LOldDir, LNewDir: string;
+  LFileChanges: Boolean;
+begin
+  LProject := FProject;
+  LInOld := AIn.FileName;
+  LOldFile := ATopic.FileName;
+  LOldDir := TCWSHelpContentSource.ExtractDir(LInOld);
+  LNewDir := TCWSHelpContentSource.ExtractDir(AInFile);
+  // the old file is still a topic when another one uses it
+  LFileChanges := (ANewFile <> '') and not SameText(LOldFile, ANewFile) and
+    not IsFileUsed(LOldFile, ATopic);
+  Result :=
+    function(const AUrl: string; AIsImage: Boolean; out AChange: TCWSHelpReplacement): Boolean
+    var
+      LTarget: TCWSHelpLinkTarget;
+      LRef, LNew, LFile: string;
+      LStart, LCut: Integer;
+    begin
+      Result := False;
+      LTarget := TCWSHelpLinkTarget.Parse(AUrl);
+      if (LTarget.Kind = hlkInternalTopic) and not AIsImage then
+      begin
+        LRef := LTarget.Topic.TrimRight;
+        LStart := AUrl.IndexOf(':') + 1;
+        if AUrl.Substring(LStart).StartsWith('//') then
+          Inc(LStart, 2);
+        // as FindTopic
+        if LRef.TrimLeft.StartsWith('topic://', True) then
+          LFile := LRef.TrimLeft.Substring(8)
+        else if LRef.TrimLeft.StartsWith('topic:', True) then
+          LFile := LRef.TrimLeft.Substring(6)
+        else
+          LFile := LRef.TrimLeft;
+        Inc(LStart, LRef.Length - LFile.Length);
+        if (LFile <> '') and (LProject.FindTopic(LFile) = ATopic) and
+          (SameText(LFile, ATopic.Id) or LFileChanges or (ANewFile = '')) and
+          NewReference(LProject, ATopic, LFile, ANewId, ANewFile, LNew) then
+        begin
+          AChange := TCWSHelpReplacement.Create(LStart, LFile.Length, LNew);
+          Result := True;
+        end;
+        Exit;
+      end;
+      if (LTarget.Kind <> hlkOther) or (LTarget.Scheme <> '') then
+        Exit;
+      LCut := AUrl.IndexOfAny(['?', '#']);
+      LRef := AUrl;
+      if LCut >= 0 then
+        LRef := AUrl.Substring(0, LCut);
+      if (LRef = '') or LRef.Contains(':') then
+        Exit;
+      LFile := TCWSHelpContentSource.ResolvePath(LInOld, LRef);
+      if LFile = '' then
+        Exit;
+      LStart := 0;
+      if not AIsImage and LFileChanges and (LProject.FindByFile(LFile) = ATopic) then
+      begin
+        LFile := ANewFile;
+        if SameText(TCWSHelpContentSource.ExtractDir(LOldFile),
+          TCWSHelpContentSource.ExtractDir(ANewFile)) and SameText(LOldDir, LNewDir) then
+        begin
+          // the way to the folder stays as it was written
+          LStart := LRef.Replace('\', '/').LastIndexOf('/') + 1;
+          LNew := LFile.Substring(LFile.LastIndexOf('/') + 1);
+        end
+        else if CharInSet(LRef.Chars[0], ['/', '\']) then
+          LNew := '/' + LFile
+        else
+          LNew := TCWSHelpLinks.RelativePath(LNewDir, LFile);
+      end
+      else if SameText(LOldDir, LNewDir) or CharInSet(LRef.Chars[0], ['/', '\']) then
+        Exit
+      else
+        LNew := TCWSHelpLinks.RelativePath(LNewDir, LFile);
+      AChange := TCWSHelpReplacement.Create(LStart, LRef.Length - LStart, LNew);
+      Result := LRef.Substring(LStart) <> LNew;
+    end;
+end;
+
+procedure TCWSHelpEditorModel.PlanText(ATopic: TCWSHelpTopic; const AFunc: TCWSHelpUrlFunc;
+  var APlan: TCWSHelpLinkPlan);
+var
+  LBuffer: TCWSHelpTextBuffer;
+  LEdit: TCWSHelpLinkEdit;
+  LCount: Integer;
+  LState: TCWSHelpLinkState;
+begin
+  LBuffer := TryBuffer(ATopic);
+  if LBuffer = nil then
+  begin
+    APlan.SkippedFiles := APlan.SkippedFiles + [ATopic.FileName];
+    Exit;
+  end;
+  LEdit.Topic := ATopic;
+  LEdit.OldText := LBuffer.Text;
+  LState := TCWSHelpLinks.Update(LEdit.OldText, AFunc, LEdit.Replacements, LCount);
+  if (LState = hlsFailed) or ((LState = hlsChanged) and LBuffer.ReadOnly) then
+    APlan.SkippedFiles := APlan.SkippedFiles + [ATopic.FileName]
+  else if LState = hlsChanged then
+  begin
+    APlan.Edits := APlan.Edits + [LEdit];
+    Inc(APlan.LinkCount, LCount);
+  end;
+end;
+
+function TCWSHelpEditorModel.PlanLinks(ATopic: TCWSHelpTopic; const AData: TCWSHelpTopicData;
+  AMoveText: Boolean): TCWSHelpLinkPlan;
+var
+  LId, LFile: string;
+  LChange: TCWSHelpFileChange;
+  LMoved: Boolean;
+  LTopic: TCWSHelpTopic;
+  LIndex: Integer;
+begin
+  Result := Default(TCWSHelpLinkPlan);
+  LId := AData.Id.Trim;
+  LFile := CleanFileName(AData.FileName);
+  LChange := FileChange(ATopic, LFile);
+  if SameText(LId, ATopic.Id) and (LChange = hfcNone) then
+    Exit;
+  LMoved := AMoveText and (LChange in [hfcMove, hfcMoveOnDisk]);
+  if ATopic.HasContent and (LMoved or (LChange = hfcNone)) then
+    PlanText(ATopic, LinkFunc(ATopic, ATopic, LId, LFile, LFile), Result);
+  for LTopic in TextTopics do
+    if (LTopic <> ATopic) and not SameText(LTopic.FileName, ATopic.FileName) then
+      PlanText(LTopic, LinkFunc(ATopic, LTopic, LId, LFile, LTopic.FileName), Result);
+  // another topic keeps the old file
+  if LChange <> hfcNone then
+    for LIndex := 0 to FProject.TopicCount - 1 do
+      if (FProject[LIndex] <> ATopic) and ATopic.HasContent and
+        SameText(FProject[LIndex].FileName, ATopic.FileName) then
+      begin
+        LTopic := FProject[LIndex];
+        PlanText(LTopic, LinkFunc(ATopic, LTopic, LId, LFile, LTopic.FileName), Result);
+        Break;
+      end;
+end;
+
+function TCWSHelpEditorModel.ApplyLinks(const APlan: TCWSHelpLinkPlan): TArray<string>;
+var
+  LEdit: TCWSHelpLinkEdit;
+  LBuffer: TCWSHelpTextBuffer;
+begin
+  Result := nil;
+  for LEdit in APlan.Edits do
+  begin
+    LBuffer := TryBuffer(LEdit.Topic);
+    if (LBuffer <> nil) and (LBuffer.Text = LEdit.OldText) then
+      LBuffer.Replace(LEdit.Replacements)
+    else
+      Result := Result + [LEdit.Topic.FileName];
   end;
 end;
 

@@ -18,6 +18,14 @@ type
     SelLength: Integer;
   end;
 
+  /// <summary>One of several replacements in the same text.</summary>
+  TCWSHelpReplacement = record
+    Start: Integer;
+    Count: Integer;
+    NewText: string;
+    constructor Create(AStart, ACount: Integer; const ANewText: string);
+  end;
+
   TCWSHelpListKind = (hlkBullets, hlkNumbers);
 
   TCWSHelpMarkdown = class
@@ -56,6 +64,11 @@ type
     /// <summary>Table with ARows body rows, separated by empty lines.</summary>
     class function InsertTable(const AText: string; ASelStart, ASelLength, AColumns,
       ARows: Integer): TCWSHelpTextEdit; static;
+    /// <summary>One edit for all replacements (ascending, not overlapping). The
+    /// selection stays at the text where it is.</summary>
+    class function Merge(const AText: string;
+      const AReplacements: TArray<TCWSHelpReplacement>; ASelStart, ASelLength: Integer):
+      TCWSHelpTextEdit; static;
     /// <summary>Applies an edit (used by tests).</summary>
     class function Apply(const AText: string; const AEdit: TCWSHelpTextEdit): string; static;
     class function EscapeCaption(const AText: string): string; static;
@@ -70,6 +83,15 @@ uses
 
 const
   IndentText = '  ';
+
+{ TCWSHelpReplacement }
+
+constructor TCWSHelpReplacement.Create(AStart, ACount: Integer; const ANewText: string);
+begin
+  Start := AStart;
+  Count := ACount;
+  NewText := ANewText;
+end;
 
 { Helpers }
 
@@ -108,6 +130,54 @@ end;
 function IsWordChar(AChar: Char): Boolean;
 begin
   Result := AChar.IsLetterOrDigit or (AChar = '_');
+end;
+
+class function TCWSHelpMarkdown.Merge(const AText: string;
+  const AReplacements: TArray<TCWSHelpReplacement>; ASelStart, ASelLength: Integer):
+  TCWSHelpTextEdit;
+
+  /// <summary>A position inside of a replaced text goes to its end.</summary>
+  function NewPosition(APosition: Integer): Integer;
+  var
+    LItem: TCWSHelpReplacement;
+    LShift: Integer;
+  begin
+    LShift := 0;
+    for LItem in AReplacements do
+    begin
+      if LItem.Start >= APosition then
+        Break;
+      if LItem.Start + LItem.Count > APosition then
+        Exit(LItem.Start + LShift + LItem.NewText.Length);
+      Inc(LShift, LItem.NewText.Length - LItem.Count);
+    end;
+    Result := APosition + LShift;
+  end;
+
+var
+  LBuilder: TStringBuilder;
+  LItem: TCWSHelpReplacement;
+  LPos: Integer;
+begin
+  Result := Default(TCWSHelpTextEdit);
+  Result.SelStart := NewPosition(ASelStart);
+  Result.SelLength := Max(0, NewPosition(ASelStart + ASelLength) - Result.SelStart);
+  if AReplacements = nil then
+    Exit;
+  Result.Start := AReplacements[0].Start;
+  LPos := Result.Start;
+  LBuilder := TStringBuilder.Create;
+  try
+    for LItem in AReplacements do
+    begin
+      LBuilder.Append(AText, LPos, LItem.Start - LPos).Append(LItem.NewText);
+      LPos := LItem.Start + LItem.Count;
+    end;
+    Result.NewText := LBuilder.ToString;
+  finally
+    LBuilder.Free;
+  end;
+  Result.Count := LPos - Result.Start;
 end;
 
 class function TCWSHelpMarkdown.Apply(const AText: string;

@@ -4,8 +4,8 @@ unit CWS.HelpEditor.TextEditor;
   adds what the memo does not have:
 
     a monospaced font (the memo takes its font from its style)
-    redo by Ctrl+Y, and undo steps that belong to the text that is loaded: the
-      undo list of the FMX memo survives a new text and has no public Clear
+    redo by Ctrl+Y, and undo steps in a TCWSHelpTextHistory that comes with the text:
+      the undo list of the FMX memo has no public interface and is never used
     changes from code as one undoable step
 
   Texts use LF line ends; a line end counts as one character, so positions match
@@ -14,56 +14,48 @@ unit CWS.HelpEditor.TextEditor;
 interface
 
 uses
-  System.Classes, System.Types, System.UITypes, System.Generics.Collections, FMX.Types,
+  System.Classes, System.Types, System.UITypes, FMX.Types,
   CWSFMX.WinUI.Memo,
-  CWS.HelpEditor.Markdown;
+  CWS.HelpEditor.Markdown, CWS.HelpEditor.History;
 
 type
   /// <summary>Tab (Shift+Tab): AOutdent.</summary>
   TCWSHelpTabEvent = procedure(Sender: TObject; AOutdent: Boolean) of object;
 
   TCWSHelpTextEditor = class(TCWSFMXMemo)
-  private type
-    TStep = record
-      Start: Integer;
-      OldText: string;
-      NewText: string;
-      /// Selection before and after the change.
-      OldSelStart: Integer;
-      OldSelLength: Integer;
-      NewSelStart: Integer;
-      NewSelLength: Integer;
-      /// Changes of the same key belong together.
-      Key: Integer;
-      IsTyping: Boolean;
-    end;
   private
     FPlain: string;
-    FUndo: TList<TStep>;
-    FRedo: TList<TStep>;
+    FHistory: TCWSHelpTextHistory;
+    /// Number of the input that is handled now, and its Windows message.
     FKey: Integer;
+    FKeyTime: Integer;
+    FIsKey: Boolean;
+    /// The last key was a letter, Backspace or Delete.
+    FIsTypingKey: Boolean;
     FSelStart: Integer;
     FSelLength: Integer;
     FUpdating: Boolean;
     FOnTextChange: TNotifyEvent;
     FOnTab: TCWSHelpTabEvent;
-    class function StepBetween(const AOld, ANew: string): TStep; static;
     function ReadPlain: string;
     function MemoPosition(APosition: Integer): Integer;
     function PlainPosition(APosition: Integer): Integer;
     procedure ReplaceRange(AStart, ACount: Integer; const AText: string);
-    procedure AddStep(const AStep: TStep);
+    procedure BeginInput;
+    procedure ApplyStep(const AStep: TCWSHelpTextStep; ABack: Boolean);
     procedure Changed;
     function GetWrap: Boolean;
     procedure SetWrap(AValue: Boolean);
+    function GetScroll: TPointF;
+    procedure SetScroll(const AValue: TPointF);
   protected
     procedure DoChangeTracking; override;
   public
     constructor Create(AOwner: TComponent); override;
-    destructor Destroy; override;
-    /// <summary>Replaces the text and forgets the undo steps. False when the
-    /// control cannot hold it exactly (special characters).</summary>
-    function LoadText(const AText: string): Boolean;
+    /// <summary>Shows another text. AHistory are its undo steps (nil = none); the
+    /// caller owns them. False when the control cannot hold the text exactly (special
+    /// characters).</summary>
+    function LoadText(const AText: string; AHistory: TCWSHelpTextHistory): Boolean;
     /// <summary>One undoable step.</summary>
     procedure ApplyEdit(const AEdit: TCWSHelpTextEdit);
     procedure GetSelection(out AStart, ALength: Integer);
@@ -84,7 +76,11 @@ type
     procedure HandleTab(AOutdent: Boolean);
     /// <summary>The text with LF line ends.</summary>
     property Plain: string read FPlain;
+    /// <summary>Place that is in view.</summary>
+    property Scroll: TPointF read GetScroll write SetScroll;
     property Wrap: Boolean read GetWrap write SetWrap;
+    /// <summary>Steps of the text; set it to nil before they are freed.</summary>
+    property History: TCWSHelpTextHistory read FHistory write FHistory;
     /// <summary>The user or an edit changed the text (not LoadText).</summary>
     property OnTextChange: TNotifyEvent read FOnTextChange write FOnTextChange;
     property OnTab: TCWSHelpTabEvent read FOnTab write FOnTab;
@@ -93,30 +89,20 @@ type
 implementation
 
 uses
-  System.SysUtils, System.Math, System.Character, FMX.Text;
+  Winapi.Windows, System.SysUtils, System.Math, FMX.Text;
 
 const
   EditorFont = 'Consolas';
   EditorFontSize = 14;
-  MaxSteps = 1000;
 
 constructor TCWSHelpTextEditor.Create(AOwner: TComponent);
 begin
   inherited;
-  FUndo := TList<TStep>.Create;
-  FRedo := TList<TStep>.Create;
   Memo.StyledSettings := Memo.StyledSettings - [TStyledSetting.Family, TStyledSetting.Size];
   Memo.TextSettings.Font.Family := EditorFont;
   Memo.TextSettings.Font.Size := EditorFontSize;
   Memo.HideSelectionOnExit := False;
   OnKeyDown := HandleKey;
-end;
-
-destructor TCWSHelpTextEditor.Destroy;
-begin
-  FRedo.Free;
-  FUndo.Free;
-  inherited;
 end;
 
 function TCWSHelpTextEditor.GetWrap: Boolean;
@@ -132,6 +118,16 @@ begin
   finally
     FUpdating := False;
   end;
+end;
+
+function TCWSHelpTextEditor.GetScroll: TPointF;
+begin
+  Result := Memo.ViewportPosition;
+end;
+
+procedure TCWSHelpTextEditor.SetScroll(const AValue: TPointF);
+begin
+  Memo.ViewportPosition := AValue;
 end;
 
 { Positions: the memo has two characters for a line end }
@@ -198,7 +194,8 @@ end;
 
 { Changes }
 
-function TCWSHelpTextEditor.LoadText(const AText: string): Boolean;
+function TCWSHelpTextEditor.LoadText(const AText: string;
+  AHistory: TCWSHelpTextHistory): Boolean;
 begin
   FUpdating := True;
   try
@@ -209,8 +206,7 @@ begin
   finally
     FUpdating := False;
   end;
-  FUndo.Clear;
-  FRedo.Clear;
+  FHistory := AHistory;
   Result := ReadPlain = AText;
   FPlain := ReadPlain;
 end;
@@ -273,38 +269,22 @@ begin
   end;
 end;
 
-/// <summary>The part of the text that is different.</summary>
-class function TCWSHelpTextEditor.StepBetween(const AOld, ANew: string): TStep;
-var
-  LStart, LEnd, LMax: Integer;
+/// <summary>Everything that changes until the next call is one step.</summary>
+procedure TCWSHelpTextEditor.BeginInput;
 begin
-  Result := Default(TStep);
-  LMax := Min(AOld.Length, ANew.Length);
-  LStart := 0;
-  while (LStart < LMax) and (AOld[LStart + 1] = ANew[LStart + 1]) do
-    Inc(LStart);
-  LEnd := 0;
-  while (LEnd < LMax - LStart) and (AOld[AOld.Length - LEnd] = ANew[ANew.Length - LEnd]) do
-    Inc(LEnd);
-  Result.Start := LStart;
-  Result.OldText := AOld.Substring(LStart, AOld.Length - LStart - LEnd);
-  Result.NewText := ANew.Substring(LStart, ANew.Length - LStart - LEnd);
+  Inc(FKey);
+  FKeyTime := GetMessageTime;
+  FIsKey := True;
+  FIsTypingKey := False;
+  GetSelection(FSelStart, FSelLength);
 end;
 
-procedure TCWSHelpTextEditor.AddStep(const AStep: TStep);
-begin
-  FRedo.Clear;
-  FUndo.Add(AStep);
-  if FUndo.Count > MaxSteps then
-    FUndo.Delete(0);
-end;
-
-/// <summary>The memo changed its text itself: typing, Delete, cut, paste.</summary>
+/// <summary>The memo changed its text itself: typing, Delete, cut, paste, an input
+/// method.</summary>
 procedure TCWSHelpTextEditor.DoChangeTracking;
 var
-  LNew, LBase: string;
-  LStep, LLast, LSum: TStep;
-  LJoin: Boolean;
+  LNew: string;
+  LStep: TCWSHelpTextStep;
 begin
   inherited;
   if FUpdating then
@@ -312,45 +292,32 @@ begin
   LNew := ReadPlain;
   if LNew = FPlain then
     Exit;
-  LStep := StepBetween(FPlain, LNew);
+  LStep := TCWSHelpTextStep.Between(FPlain, LNew);
+  if FKeyTime <> GetMessageTime then
+  begin
+    // no key of ours: another message made the change
+    Inc(FKey);
+    FKeyTime := GetMessageTime;
+    FIsKey := False;
+  end;
+  if FIsKey then
+    LStep.MoveTo(FSelStart, FPlain, LNew);
   LStep.OldSelStart := FSelStart;
   LStep.OldSelLength := FSelLength;
+  if not FIsKey then
+  begin
+    LStep.OldSelStart := LStep.Start;
+    LStep.OldSelLength := LStep.OldText.Length;
+  end;
   LStep.NewSelStart := LStep.Start + LStep.NewText.Length;
   LStep.Key := FKey;
-  LStep.IsTyping := (LStep.NewText.Length <= 2) and (LStep.NewText <> #10) and
-    (LStep.OldText.Length <= 2) and (LStep.OldText <> #10);
-  LJoin := False;
-  if (FUndo.Count > 0) and (FRedo.Count = 0) then
-  begin
-    LLast := FUndo.Last;
-    LJoin := LLast.Key = FKey;
-    if not LJoin and LStep.IsTyping and LLast.IsTyping then
-      if LStep.OldText = '' then
-        // letters go to the word before them
-        LJoin := (LLast.NewText <> '') and (LStep.Start = LLast.Start + LLast.NewText.Length) and
-          (LStep.NewText[1].IsWhiteSpace or
-          not LLast.NewText[LLast.NewText.Length].IsWhiteSpace)
-      else if (LStep.NewText = '') and (LLast.NewText = '') then
-        // Backspace or Delete again
-        LJoin := (LStep.Start + LStep.OldText.Length = LLast.Start) or
-          (LStep.Start = LLast.Start);
-  end;
-  if LJoin then
-  begin
-    LBase := FPlain.Remove(LLast.Start, LLast.NewText.Length).Insert(LLast.Start,
-      LLast.OldText);
-    LSum := StepBetween(LBase, LNew);
-    LSum.OldSelStart := LLast.OldSelStart;
-    LSum.OldSelLength := LLast.OldSelLength;
-    LSum.NewSelStart := LStep.NewSelStart;
-    LSum.Key := FKey;
-    LSum.IsTyping := LStep.IsTyping;
-    FUndo.Delete(FUndo.Count - 1);
-    if (LSum.OldText <> '') or (LSum.NewText <> '') then
-      AddStep(LSum);
-  end
-  else
-    AddStep(LStep);
+  LStep.Time := GetTickCount64;
+  // the memo collects letters that are typed very fast; two characters are one of an
+  // input method
+  LStep.IsTyping := (FIsTypingKey or (LStep.Size <= 2)) and
+    not LStep.NewText.Contains(#10) and not LStep.OldText.Contains(#10);
+  if FHistory <> nil then
+    FHistory.AddInput(FPlain, LStep);
   FPlain := LNew;
   Changed;
 end;
@@ -363,71 +330,69 @@ end;
 
 procedure TCWSHelpTextEditor.ApplyEdit(const AEdit: TCWSHelpTextEdit);
 var
-  LStep: TStep;
+  LStep: TCWSHelpTextStep;
 begin
-  LStep := Default(TStep);
+  LStep := Default(TCWSHelpTextStep);
+  LStep.Key := -1;
   LStep.Start := AEdit.Start;
   LStep.OldText := FPlain.Substring(AEdit.Start, AEdit.Count);
   LStep.NewText := AEdit.NewText;
   GetSelection(LStep.OldSelStart, LStep.OldSelLength);
   LStep.NewSelStart := AEdit.SelStart;
   LStep.NewSelLength := AEdit.SelLength;
-  Inc(FKey);
-  LStep.Key := -1;
   if LStep.OldText <> LStep.NewText then
   begin
     ReplaceRange(AEdit.Start, AEdit.Count, AEdit.NewText);
-    AddStep(LStep);
+    if FHistory <> nil then
+      FHistory.Add(LStep);
   end;
   Select(AEdit.SelStart, AEdit.SelLength);
   if LStep.OldText <> LStep.NewText then
     Changed;
 end;
 
-procedure TCWSHelpTextEditor.Undo;
-var
-  LStep: TStep;
+procedure TCWSHelpTextEditor.ApplyStep(const AStep: TCWSHelpTextStep; ABack: Boolean);
 begin
-  if not CanUndo then
-    Exit;
-  LStep := FUndo.ExtractAt(FUndo.Count - 1);
-  LStep.Key := -1; // nothing joins it any more
-  LStep.IsTyping := False;
-  ReplaceRange(LStep.Start, LStep.NewText.Length, LStep.OldText);
-  FRedo.Add(LStep);
-  Select(LStep.OldSelStart, LStep.OldSelLength);
+  if ABack then
+  begin
+    ReplaceRange(AStep.Start, AStep.NewText.Length, AStep.OldText);
+    Select(AStep.OldSelStart, AStep.OldSelLength);
+  end
+  else
+  begin
+    ReplaceRange(AStep.Start, AStep.OldText.Length, AStep.NewText);
+    Select(AStep.NewSelStart, AStep.NewSelLength);
+  end;
   Changed;
 end;
 
-procedure TCWSHelpTextEditor.Redo;
-var
-  LStep: TStep;
+procedure TCWSHelpTextEditor.Undo;
 begin
-  if not CanRedo then
-    Exit;
-  LStep := FRedo.ExtractAt(FRedo.Count - 1);
-  ReplaceRange(LStep.Start, LStep.OldText.Length, LStep.NewText);
-  FUndo.Add(LStep);
-  Select(LStep.NewSelStart, LStep.NewSelLength);
-  Changed;
+  if CanUndo then
+    ApplyStep(FHistory.TakeUndo, True);
+end;
+
+procedure TCWSHelpTextEditor.Redo;
+begin
+  if CanRedo then
+    ApplyStep(FHistory.TakeRedo, False);
 end;
 
 function TCWSHelpTextEditor.CanUndo: Boolean;
 begin
-  Result := not ReadOnly and (FUndo.Count > 0);
+  Result := not ReadOnly and (FHistory <> nil) and FHistory.CanUndo;
 end;
 
 function TCWSHelpTextEditor.CanRedo: Boolean;
 begin
-  Result := not ReadOnly and (FRedo.Count > 0);
+  Result := not ReadOnly and (FHistory <> nil) and FHistory.CanRedo;
 end;
 
 procedure TCWSHelpTextEditor.Cut;
 begin
   if ReadOnly then
     Exit;
-  Inc(FKey);
-  GetSelection(FSelStart, FSelLength);
+  BeginInput;
   Memo.CutToClipboard;
 end;
 
@@ -440,8 +405,7 @@ procedure TCWSHelpTextEditor.Paste;
 begin
   if ReadOnly then
     Exit;
-  Inc(FKey);
-  GetSelection(FSelStart, FSelLength);
+  BeginInput;
   Memo.PasteFromClipboard;
 end;
 
@@ -450,8 +414,9 @@ procedure TCWSHelpTextEditor.HandleKey(Sender: TObject; var Key: Word; var KeyCh
 var
   LDone: Boolean;
 begin
-  Inc(FKey);
-  GetSelection(FSelStart, FSelLength);
+  BeginInput;
+  FIsTypingKey := ((KeyChar >= ' ') or (Key = vkBack) or (Key = vkDelete)) and
+    ((ssAlt in Shift) or not (ssCtrl in Shift));
   LDone := False;
   if (ssCtrl in Shift) and not (ssAlt in Shift) then
   begin

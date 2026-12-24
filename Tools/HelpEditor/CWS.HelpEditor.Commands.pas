@@ -17,8 +17,9 @@ type
     ecNew, ecOpen, ecRecent, ecSave, ecTitle, ecCheck, ecExport, ecExit,
     ecAddTopic, ecAddChild, ecAddGroup, ecRemove, ecMoveUp, ecMoveDown, ecOutdent, ecIndent,
     ecUndo, ecRedo, ecCut, ecCopy, ecPaste, ecSelectAll,
+    ecFind, ecReplace, ecFindNext, ecFindPrevious, ecCloseFind,
     ecHeading1, ecHeading2, ecHeading3, ecBold, ecItalic, ecCode, ecLink, ecTopicLink, ecImage,
-    ecBullets, ecNumbers, ecTable, ecWordWrap, ecIssues, ecAbout);
+    ecBullets, ecNumbers, ecTable, ecWordWrap, ecIssues, ecResults, ecAbout);
 
   TCWSHelpCommandEvent = procedure(Sender: TObject; ACommand: TCWSHelpCommand) of object;
 
@@ -149,6 +150,11 @@ const
     (Text: '&Copy'; Glyph: #$E8C8; Key: CtrlKey + Ord('C'); IsLocal: True),
     (Text: '&Paste'; Glyph: #$E77F; Key: CtrlKey + Ord('V'); IsLocal: True),
     (Text: 'Select &all'; Key: CtrlKey + Ord('A'); IsLocal: True),
+    (Text: '&Find...'; Glyph: #$E721; Key: CtrlKey + Ord('F')),
+    (Text: 'R&eplace...'; Glyph: #$E8AB; Key: CtrlKey + Ord('H')),
+    (Text: 'Find &next'; Glyph: #$E70D; Key: vkF3),
+    (Text: 'Find pre&vious'; Glyph: #$E70E; Key: ShiftKey + vkF3),
+    (Text: 'Close'; Glyph: #$E711; Key: vkEscape; IsLocal: True),
     (Text: 'Heading &1'; Glyph: 'H1'; Key: CtrlKey + Ord('1')),
     (Text: 'Heading &2'; Glyph: 'H2'; Key: CtrlKey + Ord('2')),
     (Text: 'Heading &3'; Glyph: 'H3'; Key: CtrlKey + Ord('3')),
@@ -163,6 +169,7 @@ const
     (Text: 'T&able'; Glyph: #$E80A),
     (Text: '&Word wrap'; Glyph: #$E751),
     (Text: '&Issues'; Glyph: #$E7BA),
+    (Text: '&Search results'; Glyph: #$E721),
     (Text: '&About...'; Glyph: #$E946));
 
 function IsTextGlyph(const AGlyph: string): Boolean;
@@ -175,18 +182,27 @@ begin
   Result := StringReplace(Infos[ACommand].Text, '&', '', []);
 end;
 
+function KeyName(AKey: Word): string;
+begin
+  Result := '';
+  if AKey and CtrlKey <> 0 then
+    Result := 'Ctrl+';
+  if AKey and ShiftKey <> 0 then
+    Result := Result + 'Shift+';
+  AKey := AKey and $FF;
+  case AKey of
+    vkF1..vkF12: Result := Result + 'F' + (AKey - vkF1 + 1).ToString;
+    vkEscape: Result := Result + 'Esc';
+  else
+    Result := Result + Char(AKey);
+  end;
+end;
+
 function HintOf(ACommand: TCWSHelpCommand): string;
-var
-  LKey: Word;
 begin
   Result := CWSHelpCommandText(ACommand).Replace('...', '');
-  LKey := Infos[ACommand].Key;
-  if LKey = vkF7 then
-    Result := Result + ' (F7)'
-  else if LKey and ShiftKey <> 0 then
-    Result := Result + ' (Ctrl+Shift+' + Char(LKey and $FF) + ')'
-  else if LKey <> 0 then
-    Result := Result + ' (Ctrl+' + Char(LKey and $FF) + ')';
+  if Infos[ACommand].Key <> 0 then
+    Result := Result + ' (' + KeyName(Infos[ACommand].Key) + ')';
 end;
 
 { TIconButton }

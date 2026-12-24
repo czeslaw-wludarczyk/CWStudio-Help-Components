@@ -181,6 +181,33 @@ object MainForm: TMainForm
         OnDblClick = TableIssuesDblClick
         OnKeyDown = TableIssuesKeyDown
       end
+      object TableResults: TCWSFMXTableView
+        Visible = False
+        Columns = <
+          item
+            Header = 'Topic'
+            Width = 190
+          end
+          item
+            Header = 'Line'
+            Width = 70
+          end
+          item
+            Header = 'Text'
+            Width = 240
+            Stretch = True
+          end>
+        Density = tdCompact
+        GridLines = tglHorizontal
+        EmptyText = 'Nothing found. Find in all topics lists its matches here.'
+        Position.Y = 480.000000000000000000
+        Size.Width = 926.000000000000000000
+        Size.Height = 160.000000000000000000
+        Size.PlatformDefault = False
+        TabOrder = 4
+        OnDblClick = TableResultsDblClick
+        OnKeyDown = TableResultsKeyDown
+      end
     end
   end
   object MenuMain: TCWSFMXPopupMenu

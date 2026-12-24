@@ -17,6 +17,9 @@ uses
   CWS.Help.Core.Check in '..\..\Source\Core\CWS.Help.Core.Check.pas',
   CWS.HelpEditor.Buffer in 'CWS.HelpEditor.Buffer.pas',
   CWS.HelpEditor.Markdown in 'CWS.HelpEditor.Markdown.pas',
+  CWS.HelpEditor.History in 'CWS.HelpEditor.History.pas',
+  CWS.HelpEditor.Search in 'CWS.HelpEditor.Search.pas',
+  CWS.HelpEditor.Links in 'CWS.HelpEditor.Links.pas',
   CWS.HelpEditor.Model in 'CWS.HelpEditor.Model.pas';
 
 var
@@ -612,6 +615,419 @@ begin
   end;
 end;
 
+{ Undo steps }
+
+function Typed(AHistory: TCWSHelpTextHistory; const AOld, ANew: string; AKey: Integer;
+  ATime: UInt64): string;
+var
+  LStep: TCWSHelpTextStep;
+begin
+  LStep := TCWSHelpTextStep.Between(AOld, ANew);
+  LStep.Key := AKey;
+  LStep.Time := ATime;
+  LStep.IsTyping := (LStep.NewText.Length <= 1) and (LStep.OldText.Length <= 1) and
+    (LStep.NewText <> #10);
+  LStep.NewSelStart := LStep.Start + LStep.NewText.Length;
+  AHistory.AddInput(AOld, LStep);
+  Result := ANew;
+end;
+
+function UndoText(AHistory: TCWSHelpTextHistory; const AText: string): string;
+var
+  LStep: TCWSHelpTextStep;
+begin
+  LStep := AHistory.TakeUndo;
+  Result := AText.Remove(LStep.Start, LStep.NewText.Length).Insert(LStep.Start, LStep.OldText);
+end;
+
+function RedoText(AHistory: TCWSHelpTextHistory; const AText: string): string;
+var
+  LStep: TCWSHelpTextStep;
+begin
+  LStep := AHistory.TakeRedo;
+  Result := AText.Remove(LStep.Start, LStep.OldText.Length).Insert(LStep.Start, LStep.NewText);
+end;
+
+procedure TestHistory;
+var
+  LHistory: TCWSHelpTextHistory;
+  LStep: TCWSHelpTextStep;
+  LText: string;
+  LIndex: Integer;
+begin
+  LHistory := TCWSHelpTextHistory.Create;
+  try
+    LText := '';
+    LText := Typed(LHistory, LText, 'a', 1, 0);
+    LText := Typed(LHistory, LText, 'ab', 2, 100);
+    LText := Typed(LHistory, LText, 'ab ', 3, 200);
+    LText := Typed(LHistory, LText, 'ab c', 4, 300);
+    Check(LHistory.UndoCount = 2, 'a new word is a new step');
+    LText := Typed(LHistory, LText, 'ab cd', 5, 5000);
+    Check(LHistory.UndoCount = 3, 'a pause is a new step');
+    LText := UndoText(LHistory, LText);
+    CheckText(LText, 'ab c', 'undo 1');
+    LText := UndoText(LHistory, LText);
+    LText := UndoText(LHistory, LText);
+    CheckText(LText, '', 'undo all');
+    Check(not LHistory.CanUndo and LHistory.CanRedo, 'nothing left to undo');
+    LText := RedoText(LHistory, LText);
+    CheckText(LText, 'ab ', 'redo');
+    LText := Typed(LHistory, LText, 'ab x', 6, 5100);
+    Check(not LHistory.CanRedo and (LHistory.UndoCount = 2), 'input forgets redo');
+
+    LHistory.Clear;
+    LText := Typed(LHistory, 'abcd', 'abc', 1, 0); // Backspace
+    LText := Typed(LHistory, LText, 'ab', 2, 100);
+    LText := Typed(LHistory, LText, 'b', 3, 200); // Delete at the start
+    LText := Typed(LHistory, LText, '', 4, 300);
+    Check(LHistory.UndoCount = 2, 'Backspace and Delete');
+    LText := UndoText(LHistory, LText);
+    CheckText(LText, 'ab', 'undo Delete');
+    CheckText(UndoText(LHistory, LText), 'abcd', 'undo Backspace');
+
+    LStep := TCWSHelpTextStep.Between('one trl', 'one ttrl');
+    LStep.MoveTo(4, 'one trl', 'one ttrl');
+    Check((LStep.Start = 4) and (LStep.NewText = 't'), 'the first of two equal letters');
+    LStep := TCWSHelpTextStep.Between('ababab', 'abab');
+    LStep.MoveTo(1, 'ababab', 'abab');
+    Check((LStep.Start = 1) and (LStep.OldText = 'ba'), 'equal pairs');
+    LStep := TCWSHelpTextStep.Between('abc', 'abxc');
+    LStep.MoveTo(0, 'abc', 'abxc');
+    Check((LStep.Start = 2) and (LStep.NewText = 'x'), 'only one place');
+
+    LHistory.Clear;
+    LText := Typed(LHistory, 'one two', 'one ', 7, 0); // typing over a selection
+    LText := Typed(LHistory, LText, 'one x', 7, 1);
+    Check(LHistory.UndoCount = 1, 'one key is one step');
+    CheckText(UndoText(LHistory, LText), 'one two', 'undo one key');
+
+    LHistory.Clear;
+    LHistory.MaxSize := 1000;
+    for LIndex := 1 to 50 do
+      Typed(LHistory, '', StringOfChar('x', 100), LIndex, LIndex * 10000);
+    Check((LHistory.Size <= 1000) and (LHistory.UndoCount = 10), 'bounded memory');
+    Typed(LHistory, '', StringOfChar('x', 5000), 51, 0);
+    Check(LHistory.UndoCount = 1, 'the last step is kept');
+    LHistory.Clear;
+    Check(LHistory.Size = 0, 'size after Clear');
+  finally
+    LHistory.Free;
+  end;
+end;
+
+{ Search }
+
+procedure TestSearch;
+const
+  // zolc / ZOLC with Polish letters
+  Lower = #$017C#$00F3#$0142#$0107;
+  Upper = #$017B#$00D3#$0141#$0106;
+var
+  LMatches: TArray<Integer>;
+  LOptions: TCWSHelpSearchOptions;
+
+  function Count(const AText: string): Integer;
+  begin
+    LMatches := TCWSHelpSearch.FindAll(AText, LOptions);
+    Result := Length(LMatches);
+  end;
+
+  function Replaced(const AText, ANewText: string): string;
+  begin
+    Result := TCWSHelpMarkdown.Apply(AText, TCWSHelpMarkdown.Merge(AText,
+      TCWSHelpSearch.ReplaceAll(AText, LOptions, ANewText), 0, 0));
+  end;
+
+var
+  LEdit: TCWSHelpTextEdit;
+begin
+  LOptions := TCWSHelpSearchOptions.Create(Lower);
+  Check(Count(Upper + ' ' + Lower + ' x') = 2, 'Polish letters without case');
+  Check(LMatches[1] = 5, 'position');
+  CheckText(Replaced('a' + Upper + 'b', '-'), 'a-b', 'replace Polish');
+  LOptions.MatchCase := True;
+  Check(Count(Upper + ' ' + Lower) = 1, 'match case');
+  LOptions := TCWSHelpSearchOptions.Create('kot', False, True);
+  Check(Count('kot kotek '#$0142'kot, Kot_ (KOT)') = 2, 'whole word');
+  LOptions := TCWSHelpSearchOptions.Create('**', False, True);
+  Check(Count('a**b**') = 2, 'whole word without letters');
+  LOptions := TCWSHelpSearchOptions.Create('aa');
+  Check(Count('aaaaa') = 2, 'no overlap');
+  CheckText(Replaced('aaaaa', 'aaa'), 'aaaaaaa', 'the new text has the old one');
+  CheckText(Replaced('bbb', 'x'), 'bbb', 'nothing to replace');
+  LOptions := TCWSHelpSearchOptions.Create('');
+  Check(Count('abc') = 0, 'empty search');
+
+  LOptions := TCWSHelpSearchOptions.Create('ab');
+  Check(Count('ab ab ab') = 3, 'three');
+  Check(TCWSHelpSearch.IndexOf(LMatches, LOptions, 3, 2) = 1, 'selected match');
+  Check(TCWSHelpSearch.IndexOf(LMatches, LOptions, 3, 1) = -1, 'no selected match');
+  Check(TCWSHelpSearch.Next(LMatches, LOptions, 0, 2, False) = 1, 'next');
+  Check(TCWSHelpSearch.Next(LMatches, LOptions, 6, 2, False) = -1, 'next at the end');
+  Check(TCWSHelpSearch.Next(LMatches, LOptions, 3, 2, True) = 0, 'previous');
+  Check(TCWSHelpSearch.Next(LMatches, LOptions, 0, 0, True) = -1, 'previous at the start');
+  Check(TCWSHelpSearch.Next(nil, LOptions, 0, 0, False) = -1, 'next of nothing');
+
+  LEdit := TCWSHelpMarkdown.Merge('ab-ab-ab', TCWSHelpSearch.ReplaceAll('ab-ab-ab', LOptions,
+    'xyz'), 3, 2);
+  Check((LEdit.SelStart = 4) and (LEdit.SelLength = 3), 'the selection moves');
+  CheckText(LEdit.NewText, 'xyz-xyz-xyz', 'one edit');
+end;
+
+procedure TestSearchTopics;
+var
+  LModel: TCWSHelpEditorModel;
+  LFolder: string;
+  LResult: TCWSHelpSearchResult;
+  LOptions: TCWSHelpSearchOptions;
+  LTopic: TCWSHelpTopic;
+  LBuffer: TCWSHelpTextBuffer;
+begin
+  LFolder := NewFolder('search');
+  WriteText(LFolder, 'help.json', '{"title":"T","home":"a","topics":[' +
+    '{"id":"a","title":"A","file":"a.md"},{"id":"b","title":"B","file":"b.md","children":[' +
+    '{"id":"b2","title":"B again","file":"b.md"}]},{"id":"c","title":"C","file":"c.md"}]}');
+  WriteText(LFolder, 'a.md', '# A'#13#10#13#10'  one Cat'#13#10'cat cat'#13#10);
+  WriteText(LFolder, 'b.md', 'no');
+  TFile.WriteAllBytes(TPath.Combine(LFolder, 'c.md'), [Ord('c'), Ord('a'), Ord('t'), 0]);
+  LModel := TCWSHelpEditorModel.Create;
+  try
+    LModel.Open(LFolder);
+    LOptions := TCWSHelpSearchOptions.Create('CAT');
+    LResult := LModel.SearchTopics(LOptions);
+    Check((LResult.HitCount = 4) and (LResult.TopicCount = 2), 'hits');
+    Check((LResult.EditableHitCount = 3) and (LResult.EditableTopicCount = 1) and
+      (Length(LResult.ReadOnlyFiles) = 1), 'read-only hits');
+    Check((LResult.Hits[0].Line = 3) and (LResult.Hits[0].Start = 11), 'line of a hit');
+    CheckText(LResult.Hits[0].LineText, 'one Cat', 'text of a hit');
+    Check(LResult.Hits[2].Line = 4, 'line of the third hit');
+    LResult := LModel.SearchTopics(LOptions, 2);
+    Check((LResult.HitCount = 4) and (Length(LResult.Hits) = 2), 'limited list');
+    LTopic := LModel.Project.FindTopic('a');
+    Check(LModel.NextTopicWith(LTopic, LOptions, False).Id = 'c', 'next topic');
+    Check(LModel.NextTopicWith(LModel.Project.FindTopic('c'), LOptions, False) = LTopic,
+      'next topic goes round');
+    Check(LModel.NextTopicWith(LModel.Project.FindTopic('b2'), LOptions, True) = LTopic,
+      'previous topic');
+    Check(LModel.NextTopicWith(LTopic, TCWSHelpSearchOptions.Create('zzz'), False) = nil,
+      'no topic');
+
+    Check(LModel.ReplaceInTopics(LOptions, 'cat+cat') = 3, 'replace in all topics');
+    LBuffer := LModel.Buffer(LTopic);
+    Check(LModel.TopicModified(LTopic) and (LBuffer.History.UndoCount = 1),
+      'marked as modified, one step');
+    Check(FileText(LFolder, 'a.md').Contains('one Cat'), 'the file waits for Save');
+    LModel.Save;
+    CheckText(FileText(LFolder, 'a.md'),
+      '# A'#13#10#13#10'  one cat+cat'#13#10'cat+cat cat+cat'#13#10, 'saved');
+    LBuffer.Text := UndoText(LBuffer.History, LBuffer.Text);
+    Check(LModel.TopicModified(LTopic), 'undo behind the last save');
+    LBuffer.Text := RedoText(LBuffer.History, LBuffer.Text);
+    Check(not LModel.TopicModified(LTopic), 'back to the saved text');
+    WriteText(LFolder, 'a.md', 'new');
+    Check((LModel.Buffer(LTopic) = LBuffer) and not LBuffer.History.CanUndo,
+      'reloading forgets the steps');
+  finally
+    LModel.Free;
+  end;
+end;
+
+{ Links }
+
+procedure CheckLinks(const AText, AExpected: string; ACount: Integer; const AName: string;
+  AState: TCWSHelpLinkState = hlsChanged);
+var
+  LItems: TArray<TCWSHelpReplacement>;
+  LCount: Integer;
+  LState: TCWSHelpLinkState;
+begin
+  LState := TCWSHelpLinks.Update(AText,
+    function(const AUrl: string; AIsImage: Boolean; out AChange: TCWSHelpReplacement): Boolean
+    var
+      LTarget: TCWSHelpLinkTarget;
+    begin
+      LTarget := TCWSHelpLinkTarget.Parse(AUrl);
+      Result := not AIsImage and SameText(LTarget.Topic, 'old');
+      if Result then
+        AChange := TCWSHelpReplacement.Create(AUrl.ToLower.IndexOf('old'), 3, 'new-(1)');
+    end, LItems, LCount);
+  Check(LState = AState, AName + ' state');
+  if LState = hlsChanged then
+    Check(LCount = ACount, AName + ' count ' + LCount.ToString);
+  CheckText(TCWSHelpMarkdown.Apply(AText, TCWSHelpMarkdown.Merge(AText, LItems, 0, 0)),
+    AExpected, AName);
+end;
+
+procedure TestLinks;
+const
+  N = 'new-\(1\)';
+begin
+  CheckLinks('[a](topic:old) [b](topic://old#x "t")', '[a](topic:' + N + ') [b](topic://' + N +
+    '#x "t")', 2, 'inline');
+  CheckLinks('[a](<topic:old#A b>) [c]( TOPIC:Old )', '[a](<topic:' + N + '#A b>) [c]( TOPIC:' +
+    N + ' )', 2, 'angle brackets and case');
+  CheckLinks('**[a [b] c][R]** ![i][r]'#10#10'[r]:'#10'  topic:old "T"',
+    '**[a [b] c][R]** ![i][r]'#10#10'[r]:'#10'  topic:old "T"', 0,
+    'definition of a link and an image', hlsFailed);
+  CheckLinks('[a][R] [r]'#10#10'[r]:'#10'  topic:old#q ''T''',
+    '[a][R] [r]'#10#10'[r]:'#10'  topic:' + N + '#q ''T''', 2, 'reference');
+  CheckLinks('text'#10#10'[unused]: topic:old', 'text'#10#10'[unused]: topic:' + N, 1,
+    'definition without a link');
+  CheckLinks('`[a](topic:old)` \[a](topic:old) ![a](topic:old)'#10#10'    [a](topic:old)'#10 +
+    #10'```'#10'[a](topic:old)'#10'[r]: topic:old'#10'```'#10,
+    '`[a](topic:old)` \[a](topic:old) ![a](topic:old)'#10#10'    [a](topic:old)'#10 +
+    #10'```'#10'[a](topic:old)'#10'[r]: topic:old'#10'```'#10, 0, 'code and images', hlsNone);
+  CheckLinks('`[a](topic:old)` [topic:old](topic:old) topic:old [x](topic:older) ' +
+    '[y](topic:old.md)', '`[a](topic:old)` [topic:old](topic:' + N + ') topic:old ' +
+    '[x](topic:older) [y](topic:old.md)', 1, 'only the link');
+  CheckLinks('> - [a](topic:old)'#10'>   [b]('#10'> topic:old)'#10#10'| x | y |'#10 +
+    '|---|---|'#10'| [c](topic:old) | `topic:old` |'#10, '> - [a](topic:' + N +
+    ')'#10'>   [b]('#10'> topic:' + N + ')'#10#10'| x | y |'#10'|---|---|'#10'| [c](topic:' + N +
+    ') | `topic:old` |'#10, 3, 'quote, list and table');
+  CheckLinks('[a](topic:o&#108;d) [b](to\pic:old) [![i](x.png)](topic:old)',
+    '[a](topic:' + N + ') [b](to\pic:old) [![i](x.png)](topic:' + N + ')', 2, 'entity');
+  CheckLinks('# See <topic:old>', '# See <topic:old>', 0, 'heading id would change',
+    hlsFailed);
+  CheckLinks('see <topic:old#a>.', 'see <topic:new-(1)#a>.', 1, 'autolink');
+  CheckLinks('', '', 0, 'empty', hlsNone);
+  CheckText(TCWSHelpLinks.RelativePath('', 'a/b.md'), 'a/b.md', 'relative 1');
+  CheckText(TCWSHelpLinks.RelativePath('a/c', 'a/b.md'), '../b.md', 'relative 2');
+  CheckText(TCWSHelpLinks.RelativePath('a', 'a/b.md'), 'b.md', 'relative 3');
+end;
+
+/// <summary>Applies new properties and the links; returns the number of links.</summary>
+function ApplyWithLinks(AModel: TCWSHelpEditorModel; ATopic: TCWSHelpTopic; const AId,
+  AFile: string; ATopics: Integer; const AName: string): Integer;
+var
+  LData: TCWSHelpTopicData;
+  LPlan: TCWSHelpLinkPlan;
+begin
+  LData := AModel.ReadTopic(ATopic);
+  LData.Id := AId;
+  LData.FileName := AFile;
+  LPlan := AModel.PlanLinks(ATopic, LData);
+  AModel.Apply(ATopic, LData);
+  Check(AModel.ApplyLinks(LPlan) = nil, AName + ' applied');
+  Check(Length(LPlan.Edits) = ATopics, AName + ' topics ' + Length(LPlan.Edits).ToString);
+  Result := LPlan.LinkCount;
+end;
+
+procedure TestLinkedTopics;
+const
+  TextA = '# A {#q}'#13#10 +
+    '[b](topic:b#x) [b](topic:B.md) [b](topic:sub/b) [b](sub/b.md#x) [b](./sub/b.md)'#13#10 +
+    '![i](img/p.png) `topic:b`'#13#10;
+  TextB = '# B {#x}'#10'[me](topic:b) [me](b.md) [c](c.md) [a](../a.md#q) [root](/a.md)'#10 +
+    '![i](../img/p.png){width=20} [web](https://x.y/b.md) [#](#x)'#10;
+var
+  LModel: TCWSHelpEditorModel;
+  LFolder, LFile: string;
+  LTopic: TCWSHelpTopic;
+  LData: TCWSHelpTopicData;
+  LCount: Integer;
+  LBytes: TBytes;
+begin
+  LFolder := NewFolder('links');
+  TDirectory.CreateDirectory(TPath.Combine(LFolder, 'sub'));
+  TDirectory.CreateDirectory(TPath.Combine(LFolder, 'img'));
+  WriteText(LFolder, 'help.json', '{"title":"T","home":"b","topics":[' +
+    '{"id":"a","title":"A","file":"a.md"},{"id":"b","title":"B","file":"sub/b.md"},' +
+    '{"id":"c","title":"C","file":"sub/c.md"},{"id":"d","title":"D","file":"d.md"}]}');
+  WriteText(LFolder, 'a.md', TextA.Replace('topic:B.md', 'topic:SUB/b.md'));
+  WriteText(LFolder, 'sub\b.md', TextB);
+  WriteText(LFolder, 'sub\c.md', '[b][r]'#10#10'[r]: b.md'#10);
+  WriteText(LFolder, 'd.md', 'nothing about b'#10);
+  WriteText(LFolder, 'img\p.png', 'x');
+  LModel := TCWSHelpEditorModel.Create;
+  try
+    LModel.Open(LFolder);
+    Check(LModel.Check = nil, 'the links are fine before');
+    LTopic := LModel.Project.FindTopic('b');
+    Check(ApplyWithLinks(LModel, LTopic, 'B', 'sub/b.md', 0, 'same id') = 0, 'no question');
+    Check(ApplyWithLinks(LModel, LTopic, 'be', 'sub/b.md', 2, 'id') = 2, 'links of the id');
+    CheckText(LModel.Project.HomeId, 'be', 'home follows');
+    CheckText(LModel.Buffer(LModel.Project.FindTopic('a')).Text,
+      TextA.Replace('topic:B.md', 'topic:SUB/b.md').Replace(#13, '')
+      .Replace('](topic:b#x)', '](topic:be#x)'), 'only the id');
+    Check(not LModel.TopicModified(LModel.Project.FindTopic('d')), 'other topics stay');
+    LModel.Save;
+    Check(LModel.Check = nil, 'the links are fine after the id');
+
+    // to another folder, with a name that needs brackets
+    LCount := ApplyWithLinks(LModel, LTopic, 'be', 'x y/new (b).md', 3, 'file');
+    Check(LCount = 7, 'links of the file ' + LCount.ToString);
+    CheckText(LModel.Buffer(LTopic).Text, TextB.Replace('topic:b', 'topic:be')
+      .Replace('(b.md)', '(<new \(b\).md>)').Replace('(c.md)', '(../sub/c.md)'),
+      'own links in another folder');
+    LModel.Save;
+    Check(LModel.Check = nil, 'the links are fine after the file');
+    Check(not Exists(LFolder, 'sub\b.md'), 'renamed on disk');
+    CheckText(FileText(LFolder, 'sub\c.md'), '[b][r]'#10#10'[r]: <../x y/new \(b\).md>'#10,
+      'definition');
+    LFile := FileText(LFolder, 'a.md');
+    Check(LFile.Contains('[b](topic:<') = False, 'no brackets in the middle');
+    Check(LFile.EndsWith('![i](img/p.png) `topic:b`'#13#10), 'the rest stays');
+
+    // back: every link has a name again
+    ApplyWithLinks(LModel, LTopic, 'b', 'sub/b2.md', 3, 'back');
+    LModel.Save;
+    Check(LModel.Check = nil, 'the links are fine after the way back');
+
+    // read-only texts are named
+    LBytes := TEncoding.UTF8.GetBytes('[b](topic:b)'#10) + [0];
+    TFile.WriteAllBytes(TPath.Combine(LFolder, 'd.md'), LBytes);
+    LData := LModel.ReadTopic(LTopic);
+    LData.Id := 'z';
+    Check(Length(LModel.PlanLinks(LTopic, LData).SkippedFiles) = 1, 'read-only file is named');
+  finally
+    LModel.Free;
+  end;
+end;
+
+/// <summary>Every topic of the samples gets another id and another folder.</summary>
+procedure TestSampleLinks;
+var
+  LModel: TCWSHelpEditorModel;
+  LFolder, LFile: string;
+  LIndex, LIssues, LLinks: Integer;
+  LData: TCWSHelpTopicData;
+  LPlan: TCWSHelpLinkPlan;
+  LTopic: TCWSHelpTopic;
+begin
+  LFolder := CopySamples('samplelinks');
+  LModel := TCWSHelpEditorModel.Create;
+  try
+    LModel.Open(LFolder);
+    LIssues := Length(LModel.Check);
+    LLinks := 0;
+    for LIndex := 0 to LModel.Project.TopicCount - 1 do
+    begin
+      LTopic := LModel.Project[LIndex];
+      LData := LModel.ReadTopic(LTopic);
+      LData.Id := 'renamed-' + LIndex.ToString;
+      if LTopic.HasContent then
+      begin
+        LFile := LTopic.FileName;
+        LData.FileName := Format('dir%d/%s', [LIndex mod 3,
+          LFile.Substring(LFile.LastIndexOf('/') + 1).Replace('.md', '-2.md')]);
+      end;
+      LPlan := LModel.PlanLinks(LTopic, LData);
+      Check(LPlan.SkippedFiles = nil, 'no skipped sample: ' +
+        string.Join(', ', LPlan.SkippedFiles));
+      LModel.Apply(LTopic, LData);
+      Check(LModel.ApplyLinks(LPlan) = nil, 'sample links applied');
+      Inc(LLinks, LPlan.LinkCount);
+    end;
+    LModel.Save;
+    Check(LLinks > 10, 'sample links ' + LLinks.ToString);
+    Check(Length(LModel.Check) = LIssues, 'no new issues in the samples: ' +
+      Length(LModel.Check).ToString);
+  finally
+    LModel.Free;
+  end;
+end;
+
 procedure RunAll;
 begin
   TestBuffers;
@@ -620,6 +1036,12 @@ begin
   TestTree;
   TestProperties;
   TestProjects;
+  TestHistory;
+  TestSearch;
+  TestSearchTopics;
+  TestLinks;
+  TestLinkedTopics;
+  TestSampleLinks;
 end;
 
 begin

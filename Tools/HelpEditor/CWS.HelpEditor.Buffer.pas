@@ -8,7 +8,8 @@ unit CWS.HelpEditor.Buffer;
 interface
 
 uses
-  System.SysUtils;
+  System.SysUtils,
+  CWS.HelpEditor.Markdown, CWS.HelpEditor.History;
 
 type
   ECWSHelpEditorError = class(Exception);
@@ -27,6 +28,14 @@ type
     function Description: string;
   end;
 
+  /// <summary>What the user saw of a text when another topic was opened.</summary>
+  TCWSHelpTextView = record
+    SelStart: Integer;
+    SelLength: Integer;
+    ScrollX: Single;
+    ScrollY: Single;
+  end;
+
   TCWSHelpTextBuffer = class
   private
     FFileName: string;
@@ -39,10 +48,14 @@ type
     FMovedFrom: string;
     FMovedBytes: TBytes;
     FReadOnly: Boolean;
+    FHistory: TCWSHelpTextHistory;
+    FView: TCWSHelpTextView;
     procedure SetText(const AValue: string);
   public
     constructor Create(const AFileName: string);
-    /// <summary>Reads the file; a missing one gives an empty text.</summary>
+    destructor Destroy; override;
+    /// <summary>Reads the file; a missing one gives an empty text and
+    /// the undo steps are gone.</summary>
     procedure Load(const APhysicalName: string);
     /// <summary>Writes the text; the caller has checked ChangedOnDisk.</summary>
     procedure Save(const APhysicalName: string);
@@ -53,6 +66,9 @@ type
     /// disk the old file is remembered (see MovedFrom).</summary>
     procedure Rename(const ANewFileName: string);
     procedure CopyTextFrom(ASource: TCWSHelpTextBuffer);
+    /// <summary>Changes a text that is not in the control now, as one step that can
+    /// be taken back. The selection in View moves with the text.</summary>
+    procedure Replace(const AReplacements: TArray<TCWSHelpReplacement>);
     /// <summary>The old file is gone (or stays): nothing left to do.</summary>
     procedure ForgetMove;
     function NeedsSave: Boolean;
@@ -70,6 +86,9 @@ type
     property MovedBytes: TBytes read FMovedBytes;
     /// <summary>The file cannot be written back unchanged (binary data).</summary>
     property ReadOnly: Boolean read FReadOnly;
+    /// <summary>Undo steps from the loading of the file on; Save keeps them.</summary>
+    property History: TCWSHelpTextHistory read FHistory;
+    property View: TCWSHelpTextView read FView write FView;
   end;
 
 /// <summary>Splits off encoding and line ends; the result has LF only.</summary>
@@ -368,12 +387,20 @@ begin
   inherited Create;
   FFileName := AFileName;
   FFormat := TCWSHelpTextFormat.CreateDefault;
+  FHistory := TCWSHelpTextHistory.Create;
+end;
+
+destructor TCWSHelpTextBuffer.Destroy;
+begin
+  FHistory.Free;
+  inherited;
 end;
 
 procedure TCWSHelpTextBuffer.Load(const APhysicalName: string);
 var
   LFormat: TCWSHelpTextFormat;
 begin
+  FHistory.Clear;
   FDiskExists := CWSHelpReadFile(APhysicalName, FDiskBytes);
   FText := CWSHelpDecodeText(FDiskBytes, FFormat);
   FSavedText := FText;
@@ -428,6 +455,31 @@ begin
   FSavedText := ASource.FSavedText;
   FFormat := ASource.FFormat;
   FCreateOnSave := True;
+end;
+
+procedure TCWSHelpTextBuffer.Replace(const AReplacements: TArray<TCWSHelpReplacement>);
+var
+  LEdit: TCWSHelpTextEdit;
+  LStep: TCWSHelpTextStep;
+begin
+  if FReadOnly or (AReplacements = nil) then
+    Exit;
+  LEdit := TCWSHelpMarkdown.Merge(FText, AReplacements, FView.SelStart, FView.SelLength);
+  LStep := Default(TCWSHelpTextStep);
+  LStep.Key := -1;
+  LStep.Start := LEdit.Start;
+  LStep.OldText := FText.Substring(LEdit.Start, LEdit.Count);
+  LStep.NewText := LEdit.NewText;
+  LStep.OldSelStart := FView.SelStart;
+  LStep.OldSelLength := FView.SelLength;
+  LStep.NewSelStart := LEdit.SelStart;
+  LStep.NewSelLength := LEdit.SelLength;
+  if LStep.OldText = LStep.NewText then
+    Exit;
+  FHistory.Add(LStep);
+  FText := TCWSHelpMarkdown.Apply(FText, LEdit);
+  FView.SelStart := LEdit.SelStart;
+  FView.SelLength := LEdit.SelLength;
 end;
 
 procedure TCWSHelpTextBuffer.ForgetMove;
