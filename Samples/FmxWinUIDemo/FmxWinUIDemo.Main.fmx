@@ -6,7 +6,7 @@ object MainForm: TMainForm
   ClientWidth = 1080
   Position = ScreenCenter
   Constraints.MinHeight = 400.000000000000000000
-  Constraints.MinWidth = 980.000000000000000000
+  Constraints.MinWidth = 1070.000000000000000000
   FormFactor.Width = 320
   FormFactor.Height = 480
   FormFactor.Devices = [Desktop]
@@ -90,6 +90,17 @@ object MainForm: TMainForm
       TabOrder = 4
       OnClick = HelpButtonClick
     end
+    object TreeButton: TCWSFMXDropDownButton
+      Text = 'Tree options'
+      AutoSize = False
+      Position.X = 626.0
+      Position.Y = 10.0
+      Size.Width = 130.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 5
+      DropDownMenu = TreeMenu
+    end
     object CreditText: TCWSFMXTextBlock
       Align = Right
       Margins.Right = 16.0
@@ -99,7 +110,7 @@ object MainForm: TMainForm
       Foreground = tfSecondary
       TextAlignment = Trailing
       VertAlignment = Center
-      Size.Width = 330.000000000000000000
+      Size.Width = 290.000000000000000000
       Size.Height = 52.000000000000000000
       Size.PlatformDefault = False
     end
@@ -109,6 +120,11 @@ object MainForm: TMainForm
     Size.Width = 1080.000000000000000000
     Size.Height = 636.000000000000000000
     Size.PlatformDefault = False
+  end
+  object TreeMenu: TCWSFMXPopupMenu
+    OnPopup = TreeMenuPopup
+    Left = 120
+    Top = 8
   end
   object HelpManager: TCWSHelpManager
     FormCaption = 'CWSHelp WinUI 3 demo - F1 help'

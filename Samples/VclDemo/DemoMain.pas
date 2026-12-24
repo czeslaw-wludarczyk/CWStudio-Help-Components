@@ -10,6 +10,9 @@ unit DemoMain;
     -find=<text>           find text in the current topic
     -scroll=<n>            scroll to n logical pixels
     -zoom=<percent>        zoom of the viewer
+    -tree=<name>:<value>,...
+    -treelater=<...>       options of the contents tree, from the start and at
+                           run time (see CWS.Help.Demo.TreeOptions)
     -search=<text>         open the Search tab and run the query
     -open=<n>              open search result n (0-based)
     -helpsearch=<text>     open the help window on the Search tab
@@ -84,7 +87,8 @@ implementation
 {$R *.dfm}
 
 uses
-  System.IOUtils, Winapi.Windows, Winapi.Messages, Vcl.Dialogs, CWS.Help.Core.Project;
+  System.IOUtils, Winapi.Windows, Winapi.Messages, Vcl.Dialogs, CWS.Help.Core.Project,
+  CWS.Help.Demo.TreeOptions;
 
 function TMainForm.FindSamplesFolder(const ARelative, AProbe: string): string;
 var
@@ -137,6 +141,8 @@ begin
   FHelp.Align := alClient;
   FHelp.OnAppLink := HelpAppLink;
   FHelp.OnTopicChange := HelpTopicChange;
+  ApplyTreeSwitches(FHelp.TreeOptions, TTimer.Create(Self));
+  FManager.TreeOptions := FHelp.TreeOptions;
   LoadHelp(FContentFolder);
   CheckZip.Enabled := FindSamplesFolder('Samples\HelpPack.zip', '') <> '';
   ApplyCommandLine;

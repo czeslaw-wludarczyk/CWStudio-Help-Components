@@ -2,6 +2,7 @@ program VclFluentDemo;
 
 uses
   Vcl.Forms,
+  CWS.Help.Demo.TreeOptions in '..\CWS.Help.Demo.TreeOptions.pas',
   VclFluentDemo.Main in 'VclFluentDemo.Main.pas' {MainForm};
 
 {$R 'VclFluentDemo.res'}

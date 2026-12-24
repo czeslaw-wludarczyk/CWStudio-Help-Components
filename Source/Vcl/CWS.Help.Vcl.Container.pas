@@ -84,6 +84,11 @@ type
     FNodes: TDictionary<TCWSHelpTopic, TTreeNode>;
     FHeadingNodes: TList<TTreeNode>;
     FAnchorRefs: TObjectList<TAnchorRef>;
+    FTreeOptions: TCWSHelpTreeOptions;
+    FAppliedOptions: TCWSHelpTreeOptions;
+    /// <summary>Topic of the tree: selected and with its headings below it. The current
+    /// topic, unless SyncSelection is off.</summary>
+    FTreeTopic: TCWSHelpTopic;
     FHistory: TList<THistoryEntry>;
     FHistoryIndex: Integer;
     FExternalProject: TCWSHelpProject;
@@ -99,6 +104,7 @@ type
     FShowOutline: Boolean;
     FShowToolbar: Boolean;
     FUpdatingTree: Boolean;
+    FTreeChoice: Boolean;
     FNavBuilt: Boolean;
     FDestroying: Boolean;
     FPendingReload: Boolean;
@@ -114,6 +120,7 @@ type
     procedure SetHomeTopic(const AValue: string);
     procedure SetShowOutline(AValue: Boolean);
     procedure SetShowToolbar(AValue: Boolean);
+    procedure SetTreeOptions(AValue: TCWSHelpTreeOptions);
     function GetOutlineWidth: Integer;
     procedure SetOutlineWidth(AValue: Integer);
     function MakeButton(AKind: TCWSHelpChromeButton; const AGlyph, AHint: string;
@@ -147,7 +154,12 @@ type
     procedure ProjectChanged(Sender: TObject);
     procedure RebuildTree;
     procedure AddTopicNodes(AParent: TTreeNode; ATopic: TCWSHelpTopic);
+    procedure RemoveHeadings;
+    procedure AddHeadings;
+    procedure RefreshHeadings;
+    procedure ExpandTree;
     procedure SyncTree;
+    procedure TreeOptionsChange(Sender: TObject);
     function Navigate(ATopic: TCWSHelpTopic; const AAnchor: string): Boolean;
     procedure SaveScrollPosition;
     procedure PushHistory(ATopic: TCWSHelpTopic; const AAnchor: string);
@@ -264,6 +276,8 @@ type
     property ShowOutline: Boolean read FShowOutline write SetShowOutline default True;
     property ShowToolbar: Boolean read FShowToolbar write SetShowToolbar default True;
     property OutlineWidth: Integer read GetOutlineWidth write SetOutlineWidth;
+    /// <summary>What the contents tree shows and does.</summary>
+    property TreeOptions: TCWSHelpTreeOptions read FTreeOptions write SetTreeOptions;
     property OnLinkClick: TCWSHelpLinkClickEvent read FOnLinkClick write FOnLinkClick;
     /// <summary>Fires before the container follows a link to a topic ("topic:id" or
     /// a relative link to a topic file); set AHandled to take over.</summary>
@@ -332,6 +346,9 @@ begin
   FNodes := TDictionary<TCWSHelpTopic, TTreeNode>.Create;
   FHeadingNodes := TList<TTreeNode>.Create;
   FAnchorRefs := TObjectList<TAnchorRef>.Create(True);
+  FTreeOptions := TCWSHelpTreeOptions.Create(Self);
+  FTreeOptions.OnChange := TreeOptionsChange;
+  FAppliedOptions := TCWSHelpTreeOptions.Create;
 
   FToolbar := TPanel.Create(Self);
   FToolbar.Name := 'Toolbar';
@@ -422,7 +439,7 @@ begin
   FSearchSheet.PageControl := FTabs;
   FSearchSheet.Caption := 'Search';
 
-  FTree := TCWSHelpTreeView.Create(Self);
+  FTree := TCWSHelpTreeView.CreateFor(Self, FTreeOptions);
   FTree.Name := 'Tree';
   FTree.Parent := FTreeSheet;
   FTree.Align := alClient;
@@ -514,8 +531,11 @@ begin
   FNodes.Free;
   FHeadingNodes.Free;
   FAnchorRefs.Free;
-  inherited; // destroys the controls that use FChrome
+  FTreeOptions.OnChange := nil;
+  inherited; // destroys the controls that use FChrome and FTreeOptions
   FChrome.Free;
+  FAppliedOptions.Free;
+  FTreeOptions.Free;
 end;
 
 procedure TCWSHelpContainer.HookViewer;
@@ -999,6 +1019,11 @@ begin
   end;
 end;
 
+procedure TCWSHelpContainer.SetTreeOptions(AValue: TCWSHelpTreeOptions);
+begin
+  FTreeOptions.Assign(AValue);
+end;
+
 procedure TCWSHelpContainer.SetShowToolbar(AValue: Boolean);
 begin
   if FShowToolbar <> AValue then
@@ -1088,6 +1113,7 @@ begin
   FNodes.Clear;
   FHeadingNodes.Clear;
   FAnchorRefs.Clear;
+  FTreeTopic := nil;
   if (FTree <> nil) and not (csDestroying in ComponentState) then
   begin
     FUpdatingTree := True;
@@ -1205,11 +1231,13 @@ begin
     FNodes.Clear;
     FHeadingNodes.Clear;
     FAnchorRefs.Clear;
+    FTreeTopic := nil;
     if FActive <> nil then
     begin
       for LIndex := 0 to FActive.RootCount - 1 do
         AddTopicNodes(nil, FActive.Roots[LIndex]);
-      FTree.FullExpand;
+      if FTreeOptions.ExpandOnLoad or not FTreeOptions.ShowExpandButtons then
+        FTree.FullExpand;
       if FTree.Items.Count > 0 then
         FTree.TopItem := FTree.Items[0];
     end;
@@ -1219,58 +1247,182 @@ begin
   end;
 end;
 
-procedure TCWSHelpContainer.SyncTree;
+procedure TCWSHelpContainer.RemoveHeadings;
+var
+  LNode: TTreeNode;
+begin
+  for LNode in FHeadingNodes do
+    LNode.Delete;
+  FHeadingNodes.Clear;
+  FAnchorRefs.Clear;
+end;
+
+/// <summary>The headings of FTreeTopic, above the topics below it.</summary>
+procedure TCWSHelpContainer.AddHeadings;
 var
   LNode, LChild: TTreeNode;
-  LDocument: TCWSHelpDocument;
-  LHeadings: TList<TCWSHelpHeading>;
+  LDocument, LParsed: TCWSHelpDocument;
+  LHeadings: TArray<TCWSHelpHeading>;
   LIndex: Integer;
   LRef: TAnchorRef;
 begin
+  if (FTreeTopic = nil) or not FTreeOptions.ShowHeadings or
+    not FNodes.TryGetValue(FTreeTopic, LNode) then
+    Exit;
+  LParsed := nil;
+  try
+    if FTreeTopic = FCurrent then
+      LDocument := FViewer.Document
+    else
+    begin
+      // no GetDocument: it could free the document of the viewer (CacheSize)
+      LParsed := FActive.ParseTopic(FTreeTopic);
+      LDocument := LParsed;
+    end;
+    LHeadings := FTreeOptions.Headings(LDocument);
+    for LIndex := High(LHeadings) downto 0 do
+    begin
+      LRef := TAnchorRef.Create;
+      LRef.AnchorId := LHeadings[LIndex].AnchorId;
+      FAnchorRefs.Add(LRef);
+      LChild := FTree.Items.AddChildObjectFirst(LNode, LHeadings[LIndex].PlainText, LRef);
+      FHeadingNodes.Insert(0, LChild);
+    end;
+  finally
+    LParsed.Free;
+  end;
+end;
+
+/// <summary>Makes FCurrent the topic of the tree.</summary>
+procedure TCWSHelpContainer.SyncTree;
+var
+  LNode: TTreeNode;
+  LExpand: Boolean;
+begin
   if FUpdatingTree then
     Exit;
+  // the first topic after loading is always shown
+  if not FTreeOptions.SyncSelection and not FTreeChoice and (FTreeTopic <> nil) then
+  begin
+    FTree.SelectionMoved := True;
+    Exit;
+  end;
   if FNodes.Count > 0 then
     FTree.HandleNeeded; // a window that is created again replaces the nodes
   FUpdatingTree := True;
   FTree.Items.BeginUpdate;
   try
-    for LNode in FHeadingNodes do
-      LNode.Delete;
-    FHeadingNodes.Clear;
-    FAnchorRefs.Clear;
+    LExpand := FTreeOptions.ExpandCurrent or not FTreeOptions.ShowExpandButtons or
+      ((FTreeTopic = FCurrent) and (FCurrent <> nil) and
+      FNodes.TryGetValue(FCurrent, LNode) and LNode.Expanded);
+    RemoveHeadings;
+    FTreeTopic := FCurrent;
     if (FCurrent = nil) or not FNodes.TryGetValue(FCurrent, LNode) then
       Exit;
-    LDocument := FViewer.Document;
-    if LDocument <> nil then
-    begin
-      LHeadings := TList<TCWSHelpHeading>.Create;
-      try
-        LDocument.Walk(
-          procedure(const ANode: TCWSHelpNode; var AContinue: Boolean)
-          begin
-            if (ANode is TCWSHelpHeading) and (TCWSHelpHeading(ANode).Level in [2, 3]) and
-              (TCWSHelpHeading(ANode).AnchorId <> '') then
-              LHeadings.Add(TCWSHelpHeading(ANode));
-          end);
-        for LIndex := LHeadings.Count - 1 downto 0 do
-        begin
-          LRef := TAnchorRef.Create;
-          LRef.AnchorId := LHeadings[LIndex].AnchorId;
-          FAnchorRefs.Add(LRef);
-          LChild := FTree.Items.AddChildObjectFirst(LNode, LHeadings[LIndex].PlainText, LRef);
-          FHeadingNodes.Insert(0, LChild);
-        end;
-      finally
-        LHeadings.Free;
-      end;
-    end;
-    LNode.Expanded := True;
+    AddHeadings;
+    if LExpand or (FCurrent.ChildCount = 0) then
+      LNode.Expanded := LExpand;
     FTree.Selected := LNode;
     LNode.MakeVisible;
+    FTree.SelectionMoved := False;
   finally
     FTree.Items.EndUpdate;
     FUpdatingTree := False;
   end;
+end;
+
+/// <summary>Other headings below the same topic; the rest of the tree stays as it is.</summary>
+procedure TCWSHelpContainer.RefreshHeadings;
+var
+  LNode, LHeading, LTop: TTreeNode;
+  LSelected: string;
+  LExpanded: Boolean;
+begin
+  if (FTreeTopic = nil) or not FNodes.TryGetValue(FTreeTopic, LNode) then
+    Exit;
+  FUpdatingTree := True;
+  FTree.Items.BeginUpdate;
+  try
+    LSelected := '';
+    LHeading := FTree.Selected;
+    if (LHeading <> nil) and (TObject(LHeading.Data) is TAnchorRef) then
+      LSelected := TAnchorRef(LHeading.Data).AnchorId;
+    LTop := FTree.TopItem;
+    if (LTop <> nil) and (TObject(LTop.Data) is TAnchorRef) then
+      LTop := LNode;
+    LExpanded := LNode.Expanded or ((FHeadingNodes.Count = 0) and FTreeOptions.ExpandCurrent);
+    RemoveHeadings;
+    AddHeadings;
+    LNode.Expanded := LExpanded or not FTreeOptions.ShowExpandButtons;
+    if LSelected <> '' then
+    begin
+      FTree.Selected := LNode;
+      for LHeading in FHeadingNodes do
+        if TAnchorRef(LHeading.Data).AnchorId = LSelected then
+          FTree.Selected := LHeading;
+    end;
+    if LTop <> nil then
+      FTree.TopItem := LTop;
+  finally
+    FTree.Items.EndUpdate;
+    FUpdatingTree := False;
+  end;
+end;
+
+/// <summary>Opens the tree as after loading; the selection stays.</summary>
+procedure TCWSHelpContainer.ExpandTree;
+var
+  LNode, LSelected: TTreeNode;
+begin
+  FUpdatingTree := True;
+  FTree.Items.BeginUpdate;
+  try
+    LSelected := FTree.Selected;
+    if FTreeOptions.ExpandOnLoad or not FTreeOptions.ShowExpandButtons then
+      FTree.FullExpand
+    else
+    begin
+      FTree.FullCollapse;
+      if FTreeOptions.ExpandCurrent and (FTreeTopic <> nil) and
+        FNodes.TryGetValue(FTreeTopic, LNode) then
+        LNode.Expanded := True;
+    end;
+    FTree.Selected := LSelected; // opens the path to it
+    if LSelected <> nil then
+      LSelected.MakeVisible;
+  finally
+    FTree.Items.EndUpdate;
+    FUpdatingTree := False;
+  end;
+end;
+
+procedure TCWSHelpContainer.TreeOptionsChange(Sender: TObject);
+var
+  LHeadings, LExpand, LCurrent, LSync: Boolean;
+  LNode: TTreeNode;
+begin
+  LHeadings := not FTreeOptions.SameHeadings(FAppliedOptions);
+  LExpand := (FTreeOptions.ExpandOnLoad <> FAppliedOptions.ExpandOnLoad) or
+    (FAppliedOptions.ShowExpandButtons and not FTreeOptions.ShowExpandButtons);
+  LCurrent := FTreeOptions.ExpandCurrent and not FAppliedOptions.ExpandCurrent;
+  LSync := FTreeOptions.SyncSelection and (FTreeTopic <> FCurrent);
+  FAppliedOptions.Assign(FTreeOptions);
+  if not FNavBuilt or FDestroying then
+    Exit;
+  FTree.ApplyOptions;
+  if FUpdatingTree or (FTree.Items.Count = 0) then
+    Exit;
+  if LSync or LHeadings or LExpand or LCurrent then
+    FTree.HandleNeeded;
+  if LSync then
+    SyncTree
+  else if LHeadings then
+    RefreshHeadings;
+  if LExpand then
+    ExpandTree
+  else if LCurrent and (FTreeTopic <> nil) and
+    FNodes.TryGetValue(FTreeTopic, LNode) then
+    LNode.Expanded := True;
 end;
 
 procedure TCWSHelpContainer.TreeChange(Sender: TObject; Node: TTreeNode);
@@ -1281,12 +1433,32 @@ begin
     Exit;
   LObject := TObject(Node.Data);
   if LObject is TAnchorRef then
-    FViewer.ScrollToAnchor(TAnchorRef(LObject).AnchorId)
+  begin
+    if FTreeTopic = FCurrent then
+      FViewer.ScrollToAnchor(TAnchorRef(LObject).AnchorId)
+    else
+    begin
+      // SyncSelection is off and the viewer shows another topic
+      FUpdatingTree := True; // the tree shows the topic already
+      try
+        GoTopic(FTreeTopic, TAnchorRef(LObject).AnchorId);
+      finally
+        FUpdatingTree := False;
+      end;
+    end;
+  end
   else if LObject is TCWSHelpTopic then
   begin
     if TCWSHelpTopic(LObject).HasContent then
-      GoTopic(TCWSHelpTopic(LObject))
-    else
+    begin
+      FTreeChoice := True;
+      try
+        GoTopic(TCWSHelpTopic(LObject));
+      finally
+        FTreeChoice := False;
+      end;
+    end
+    else if FTreeOptions.ExpandGroupOnClick then
       Node.Expanded := not Node.Expanded;
   end;
 end;

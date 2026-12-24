@@ -12,7 +12,7 @@ uses
   System.SysUtils, System.Classes, System.Types, System.UITypes,
   Winapi.Windows, Winapi.Messages, Winapi.CommCtrl,
   Vcl.Controls, Vcl.Graphics, Vcl.Forms, Vcl.StdCtrls, Vcl.ComCtrls, Vcl.Buttons,
-  CWS.Help.Vcl.Skin;
+  CWS.Help.Core.Viewer, CWS.Help.Vcl.Skin;
 
 type
   /// <summary>Colours of the container chrome.</summary>
@@ -167,32 +167,49 @@ type
     FHotNode: TTreeNode;
     FWheelRest: Integer;
     FNativeIndent: Integer;
+    FOwnSizes: Boolean;
     FCreatingWnd: Boolean;
     FSelectionMoved: Boolean;
+    FOptions: TCWSHelpTreeOptions;
     FDetailClass: TClass;
     FOnNodesRestored: TNotifyEvent;
     procedure SetHotNode(ANode: TTreeNode);
-    procedure ApplyNativeSizes;
+    function Px(AValue: Integer): Integer;
+    function LevelIndent: Integer;
+    procedure ApplySizes;
+    procedure ApplyHints;
     function ChevronRect(ANode: TTreeNode): TRect;
     function TextRect(ANode: TTreeNode): TRect;
     procedure SelectNodeFont(ACanvas: TCanvas; ANode: TTreeNode);
     procedure PaintNodes(ACanvas: TCanvas);
     function MouseDownAt(var AMessage: TMessage): Boolean;
+    procedure ClickSelected(const APoint: TPoint);
     procedure HintShow(AInfo: Vcl.Controls.PHintInfo);
     { ICWSHelpScrollHost }
     procedure HostScrollInfo(AVertical: Boolean; out APosition, ARange, AViewport: Single);
     procedure ICWSHelpScrollHost.GetScrollInfo = HostScrollInfo;
     procedure SetScrollPosition(AVertical: Boolean; APosition: Single);
   protected
+    function CanCollapse(Node: TTreeNode): Boolean; override;
     procedure Change(Node: TTreeNode); override;
+    procedure ChangeScale(M, D: Integer; isDpiChange: Boolean); override;
     procedure CreateWnd; override;
     procedure WndProc(var Message: TMessage); override;
   public
+    /// <summary>AOptions stays with the owner of the tree, which calls ApplyOptions
+    /// after a change.</summary>
+    constructor CreateFor(AOwner: TComponent; AOptions: TCWSHelpTreeOptions);
     destructor Destroy; override;
+    /// <summary>Buttons, sizes and hints of the options; the nodes are not changed.</summary>
+    procedure ApplyOptions;
     /// <summary>Takes a chrome (nil = the native look) and scroll bars for it.</summary>
     procedure SetChrome(AChrome: TCWSHelpChrome; ABarsClass: TCWSHelpScrollBarsClass);
     /// <summary>Nodes whose Data is an object of this class are painted small.</summary>
     property DetailClass: TClass read FDetailClass write FDetailClass;
+    /// <summary>The selected node is not what the user sees elsewhere (the selection moved
+    /// without OnChange, or the topic changed without the tree): a click on it is a
+    /// choice, as a click on another node. Reset by each change of the selection.</summary>
+    property SelectionMoved: Boolean read FSelectionMoved write FSelectionMoved;
     /// <summary>The window was created, possibly again: then all node objects are new
     /// (their Data is kept).</summary>
     property OnNodesRestored: TNotifyEvent read FOnNodesRestored write FOnNodesRestored;
@@ -800,6 +817,13 @@ end;
 
 { TCWSHelpTreeView }
 
+constructor TCWSHelpTreeView.CreateFor(AOwner: TComponent; AOptions: TCWSHelpTreeOptions);
+begin
+  inherited Create(AOwner);
+  FOptions := AOptions;
+  ApplyOptions;
+end;
+
 destructor TCWSHelpTreeView.Destroy;
 begin
   FreeAndNil(FBars);
@@ -823,51 +847,105 @@ begin
   if FChrome = nil then
   begin
     StyleElements := [seFont, seClient, seBorder];
-    ToolTips := True;
-    ShowHint := False;
-    ParentShowHint := True;
+    ApplyHints;
     ParentFont := True;
     Color := clWindow;
-    if HandleAllocated then
-    begin
-      // no RecreateWnd, which would replace all node objects
-      TreeView_SetItemHeight(Handle, -1);
-      Indent := FNativeIndent;
-      SetWindowLongPtr(Handle, GWL_STYLE,
-        GetWindowLongPtr(Handle, GWL_STYLE) and not TVS_NOHSCROLL);
-      SetWindowPos(Handle, 0, 0, 0, 0, 0, SWP_FRAMECHANGED or SWP_NOMOVE or SWP_NOSIZE or
-        SWP_NOZORDER or SWP_NOACTIVATE);
-      Invalidate;
-    end;
+    // no RecreateWnd, which would replace all node objects
+    ApplySizes;
     Exit;
   end;
   if (FBars = nil) and (ABarsClass <> nil) then
     FBars := ABarsClass.CreateFor(Self, Self);
   StyleElements := [];
-  ToolTips := False; // shown at the place of the native text; see HintShow
-  ShowHint := True;
+  ApplyHints;
   FChrome.SetFont(Font, False, FChrome.Palette.Text);
   Color := FChrome.Palette.Panel;
-  ApplyNativeSizes;
+  ApplySizes;
 end;
 
-procedure TCWSHelpTreeView.ApplyNativeSizes;
-var
-  LStyle: NativeInt;
+procedure TCWSHelpTreeView.ApplyOptions;
 begin
-  if not HandleAllocated then
+  ShowButtons := FOptions.ShowExpandButtons;
+  ApplyHints;
+  ApplySizes;
+  Invalidate;
+end;
+
+procedure TCWSHelpTreeView.ApplyHints;
+begin
+  if FChrome <> nil then
+  begin
+    ToolTips := False; // shown at the place of the native text; see HintShow
+    ShowHint := FOptions.ShowHints;
+  end
+  else
+  begin
+    ToolTips := FOptions.ShowHints;
+    ShowHint := False;
+    ParentShowHint := True;
+  end;
+end;
+
+/// <summary>Physical size of a logical one, for a tree with or without a chrome.</summary>
+function TCWSHelpTreeView.Px(AValue: Integer): Integer;
+begin
+  Result := MulDiv(AValue, CurrentPPI, 96);
+end;
+
+function TCWSHelpTreeView.LevelIndent: Integer;
+begin
+  if FOptions.Indent > 0 then
+    Result := Px(FOptions.Indent)
+  else if FChrome <> nil then
+    Result := FChrome.Px(FChrome.Metrics.TreeIndent)
+  else
+    Result := FNativeIndent;
+end;
+
+/// <summary>Row height, indent and scroll bar style of the native window. One in the
+/// native look with the default sizes is left alone.</summary>
+procedure TCWSHelpTreeView.ApplySizes;
+var
+  LHeight: Integer;
+  LStyle, LNewStyle: NativeInt;
+begin
+  if not HandleAllocated or ((FChrome = nil) and (FOptions.Indent = 0) and
+    (FOptions.RowHeight = 0) and not FOwnSizes) then
     Exit;
   if FNativeIndent = 0 then
     FNativeIndent := Indent;
-  // the row height of the native control is even
-  TreeView_SetItemHeight(Handle, FChrome.Px(FChrome.Metrics.TreeRowHeight) and not 1);
-  Indent := FChrome.Px(FChrome.Metrics.TreeIndent);
+  FOwnSizes := True;
+  LHeight := -1; // the default
+  if FOptions.RowHeight > 0 then
+    LHeight := Px(FOptions.RowHeight)
+  else if FChrome <> nil then
+    LHeight := FChrome.Px(FChrome.Metrics.TreeRowHeight);
+  if LHeight > 0 then
+    LHeight := Max(2, LHeight and not 1); // the row height of the native control is even
+  TreeView_SetItemHeight(Handle, LHeight);
+  Indent := LevelIndent;
   LStyle := GetWindowLongPtr(Handle, GWL_STYLE);
-  if LStyle and TVS_NOHSCROLL = 0 then
-    SetWindowLongPtr(Handle, GWL_STYLE, LStyle or TVS_NOHSCROLL);
+  LNewStyle := LStyle and not TVS_NOHSCROLL;
+  if FChrome <> nil then
+    LNewStyle := LStyle or TVS_NOHSCROLL;
+  if LNewStyle <> LStyle then
+    SetWindowLongPtr(Handle, GWL_STYLE, LNewStyle);
   SetWindowPos(Handle, 0, 0, 0, 0, 0, SWP_FRAMECHANGED or SWP_NOMOVE or SWP_NOSIZE or
     SWP_NOZORDER or SWP_NOACTIVATE);
-  Invalidate;
+  // painted at once: a scroll bar that comes or goes has erased the rows
+  RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_UPDATENOW);
+end;
+
+procedure TCWSHelpTreeView.ChangeScale(M, D: Integer; isDpiChange: Boolean);
+begin
+  inherited ChangeScale(M, D, isDpiChange);
+  FNativeIndent := MulDiv(FNativeIndent, M, D);
+  ApplySizes;
+end;
+
+function TCWSHelpTreeView.CanCollapse(Node: TTreeNode): Boolean;
+begin
+  Result := FOptions.ShowExpandButtons and inherited CanCollapse(Node);
 end;
 
 procedure TCWSHelpTreeView.Change(Node: TTreeNode);
@@ -888,8 +966,7 @@ begin
   finally
     FCreatingWnd := False;
   end;
-  if FChrome <> nil then
-    ApplyNativeSizes;
+  ApplySizes;
   if Assigned(FOnNodesRestored) then
     FOnNodesRestored(Self);
 end;
@@ -946,9 +1023,10 @@ var
   LIndent: Integer;
 begin
   Result := ANode.DisplayRect(False);
-  LIndent := FChrome.Px(FChrome.Metrics.TreeIndent);
+  LIndent := LevelIndent;
   Result.Left := FChrome.Px(FChrome.Metrics.TreeMargin) + ANode.Level * LIndent;
-  Result.Right := Result.Left + LIndent;
+  // the button keeps its width with an indent of the options
+  Result.Right := Result.Left + FChrome.Px(FChrome.Metrics.TreeIndent);
 end;
 
 function TCWSHelpTreeView.TextRect(ANode: TTreeNode): TRect;
@@ -986,12 +1064,12 @@ begin
     LRow.Left := 0;
     LRow.Right := ClientWidth;
     LStates := [];
-    if LNode = FHotNode then
+    if (LNode = FHotNode) and FOptions.HotTrack then
       Include(LStates, hcsHot);
     if LNode.Selected then
       Include(LStates, hcsSelected);
     FChrome.Painter.PaintRow(ACanvas, LRow, LStates);
-    if LNode.HasChildren then
+    if LNode.HasChildren and FOptions.ShowExpandButtons then
       FChrome.Painter.PaintChevron(ACanvas, ChevronRect(LNode), LNode.Expanded);
     SelectNodeFont(ACanvas, LNode);
     LRect := TextRect(LNode);
@@ -1025,7 +1103,8 @@ begin
   LNode := GetNodeAt(LPoint.X, LPoint.Y);
   if LNode = nil then
     Exit;
-  if LNode.HasChildren and ChevronRect(LNode).Contains(LPoint) then
+  if LNode.HasChildren and FOptions.ShowExpandButtons and
+    ChevronRect(LNode).Contains(LPoint) then
   begin
     if CanFocus then
       SetFocus;
@@ -1064,13 +1143,32 @@ begin
   AInfo.CursorRect := LNode.DisplayRect(False);
 end;
 
+/// <summary>Native look: a click on the text of the selected node, which is no change for
+/// the native control.</summary>
+procedure TCWSHelpTreeView.ClickSelected(const APoint: TPoint);
+var
+  LNode: TTreeNode;
+begin
+  LNode := GetNodeAt(APoint.X, APoint.Y);
+  if (LNode <> nil) and LNode.Selected and
+    not (htOnButton in GetHitTestInfoAt(APoint.X, APoint.Y)) then
+    Change(LNode);
+end;
+
 procedure TCWSHelpTreeView.WndProc(var Message: TMessage);
 var
   LPosition, LRange, LViewport: Single;
+  LPoint: TPoint;
+  LMoved: Boolean;
 begin
   if (FChrome = nil) or (csDestroying in ComponentState) then
   begin
+    LMoved := FSelectionMoved and (Message.Msg = WM_LBUTTONDOWN);
+    if LMoved then
+      LPoint := SmallPointToPoint(TWMMouse(Message).Pos);
     inherited WndProc(Message);
+    if LMoved and FSelectionMoved then
+      ClickSelected(LPoint);
     Exit;
   end;
   if (FBars <> nil) and FBars.HandleMessage(Message) then

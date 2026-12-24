@@ -21,7 +21,7 @@ uses
   System.SysUtils, System.Classes, System.Types, System.UITypes,
   Winapi.Windows, Winapi.Messages,
   Vcl.Controls, Vcl.Forms,
-  CWS.Help.Core.Style, CWS.Help.Core.Project, CWS.Help.Core.HelpSystem,
+  CWS.Help.Core.Style, CWS.Help.Core.Project, CWS.Help.Core.HelpSystem, CWS.Help.Core.Viewer,
   CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Container;
 
 type
@@ -69,6 +69,7 @@ type
     FResourceName: string;
     FFormCaption: string;
     FHomeTopic: string;
+    FTreeOptions: TCWSHelpTreeOptions;
     FStylePreset: TCWSHelpStylePreset;
     FFollowVclStyle: Boolean;
     FOnApplyStyle: TCWSHelpFormEvent;
@@ -82,6 +83,8 @@ type
     procedure SetResourceName(const AValue: string);
     procedure SetFormCaption(const AValue: string);
     procedure SetHomeTopic(const AValue: string);
+    procedure SetTreeOptions(AValue: TCWSHelpTreeOptions);
+    procedure TreeOptionsChange(Sender: TObject);
     procedure SetStylePreset(AValue: TCWSHelpStylePreset);
     procedure SetFollowVclStyle(AValue: Boolean);
     procedure SetFormClass(AValue: TCWSHelpFormClass);
@@ -136,6 +139,8 @@ type
     property FormCaption: string read FFormCaption write SetFormCaption;
     /// <summary>Topic id shown by ShowHelp; '' = home topic of the project.</summary>
     property HomeTopic: string read FHomeTopic write SetHomeTopic;
+    /// <summary>Contents tree of the help window.</summary>
+    property TreeOptions: TCWSHelpTreeOptions read FTreeOptions write SetTreeOptions;
     /// <summary>Look of the help window (style sheet preset of the viewer).</summary>
     property StylePreset: TCWSHelpStylePreset read FStylePreset write SetStylePreset default hspLight;
     /// <summary>The viewer follows the active VCL style; overrides StylePreset.</summary>
@@ -248,12 +253,15 @@ constructor TCWSHelpManager.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FFormClass := TCWSHelpForm;
+  FTreeOptions := TCWSHelpTreeOptions.Create(Self);
+  FTreeOptions.OnChange := TreeOptionsChange;
 end;
 
 destructor TCWSHelpManager.Destroy;
 begin
   Deactivate;
   ReleaseOwnedProject;
+  FTreeOptions.Free;
   inherited;
 end;
 
@@ -319,6 +327,18 @@ begin
   FFormCaption := AValue;
   if FActive and TCWSHelpForm.HasInstance and not (csDesigning in ComponentState) then
     ApplyCaption(TCWSHelpForm.Instance);
+end;
+
+procedure TCWSHelpManager.SetTreeOptions(AValue: TCWSHelpTreeOptions);
+begin
+  FTreeOptions.Assign(AValue);
+end;
+
+procedure TCWSHelpManager.TreeOptionsChange(Sender: TObject);
+begin
+  if FActive and TCWSHelpForm.HasInstance and
+    ([csDesigning, csDestroying] * ComponentState = []) then
+    TCWSHelpForm.Instance.Container.TreeOptions := FTreeOptions;
 end;
 
 procedure TCWSHelpManager.SetHomeTopic(const AValue: string);
@@ -507,6 +527,7 @@ begin
     Exit;
   Result := TCWSHelpForm.InstanceOf(FFormClass);
   ApplyCaption(Result);
+  Result.Container.TreeOptions := FTreeOptions;
   ApplyStyle(Result);
   Result.Container.HomeTopic := FHomeTopic;
   if Result.Container.Project <> GetProject then

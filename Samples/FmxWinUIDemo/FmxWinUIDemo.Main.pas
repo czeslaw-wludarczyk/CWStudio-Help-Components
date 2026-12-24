@@ -6,9 +6,13 @@ unit FmxWinUIDemo.Main;
 
   Command line (all optional, used for automated checks):
     -topic=<ref[#anchor]>  open a topic
+    -menu                  open the "Tree options" menu
     -find=<text>           find text in the current topic
     -scroll=<n>            scroll to n logical pixels
     -zoom=<percent>        zoom of the viewer
+    -tree=<name>:<value>,...
+    -treelater=<...>       options of the contents tree, from the start and at
+                           run time (see CWS.Help.Demo.TreeOptions)
     -search=<text>         open the Search tab and run the query
     -open=<n>              open search result n (0-based)
     -helpsearch=<text>     open the help window on the Search tab
@@ -23,9 +27,10 @@ interface
 
 uses
   System.SysUtils, System.Types, System.UITypes, System.Classes,
-  FMX.Types, FMX.Controls, FMX.Forms, FMX.Layouts, FMX.Dialogs,
+  FMX.Types, FMX.Controls, FMX.Forms, FMX.Layouts, FMX.Dialogs, FMX.Menus,
   CWSFMX.WinUI.Theme, CWSFMX.WinUI.Form, CWSFMX.WinUI.WindowChrome, CWSFMX.WinUI.TitleBar,
   CWSFMX.WinUI.TextBox, CWSFMX.WinUI.ComboBox, CWSFMX.WinUI.Button, CWSFMX.WinUI.TextBlock,
+  CWSFMX.WinUI.DropDownButton, CWSFMX.WinUI.PopupMenu,
   CWS.Help.Fmx.Container, CWS.Help.Fmx.HelpForm;
 
 type
@@ -37,6 +42,8 @@ type
     HelpButton: TCWSFMXButton;
     Ctx100Button: TCWSFMXButton;
     Ctx200Button: TCWSFMXButton;
+    TreeButton: TCWSFMXDropDownButton;
+    TreeMenu: TCWSFMXPopupMenu;
     CreditText: TCWSFMXTextBlock;
     Help: TCWSHelpContainer;
     HelpManager: TCWSHelpManager;
@@ -46,6 +53,7 @@ type
     procedure ThemeBoxChange(Sender: TObject);
     procedure AccentBoxChange(Sender: TObject);
     procedure HelpButtonClick(Sender: TObject);
+    procedure TreeMenuPopup(Sender: TObject);
   private
     FScriptTimer: TTimer;
     FScriptStep: Integer;
@@ -55,6 +63,8 @@ type
     procedure HelpTopicChange(Sender: TObject; const ATopic: string);
     function SwitchValue(const AName: string; out AValue: string): Boolean;
     function SamplesPath(const AName: string): string;
+    procedure BuildTreeMenu;
+    procedure TreeItemClick(Sender: TObject);
     procedure ShowHelpOf(AControl: TFmxObject);
     procedure ScriptTick(Sender: TObject);
   end;
@@ -69,7 +79,7 @@ uses
   {$IFDEF MSWINDOWS}
   Winapi.Windows, FMX.Platform.Win,
   {$ENDIF}
-  CWS.Help.Fmx.Viewer, CWS.Help.Fmx.WinUI;
+  CWS.Help.Fmx.Viewer, CWS.Help.Fmx.WinUI, CWS.Help.Demo.TreeOptions;
 
 {$R *.fmx}
 
@@ -120,6 +130,9 @@ begin
   TCWSHelpWinUISkin.Attach(Help);
   TCWSHelpWinUISkin.Attach(HelpManager);
 
+  BuildTreeMenu;
+  ApplyTreeSwitches(Help.TreeOptions, TTimer.Create(Self));
+  HelpManager.TreeOptions := Help.TreeOptions;
   Help.OnAppLink := HelpAppLink;
   Help.OnTopicChange := HelpTopicChange;
   if SwitchValue('light', LValue) then
@@ -156,7 +169,8 @@ begin
     else
       FF1Control := HelpButton;
     end;
-  if (FCloseAfter > 0) or (FF1Control <> nil) or SwitchValue('helpsearch', LValue) then
+  if (FCloseAfter > 0) or (FF1Control <> nil) or SwitchValue('helpsearch', LValue) or
+    SwitchValue('menu', LValue) then
   begin
     FScriptTimer := TTimer.Create(Self);
     FScriptTimer.Interval := 700;
@@ -178,6 +192,37 @@ const
 begin
   if AccentBox.ItemIndex >= 0 then
     CWSFMXSetAppAccentColor(Accents[AccentBox.ItemIndex]);
+end;
+
+{ ---- tree options ---- }
+
+procedure TMainForm.BuildTreeMenu;
+var
+  LIndex: Integer;
+  LItem: TMenuItem;
+begin
+  for LIndex := Low(TreeMenuEntries) to High(TreeMenuEntries) do
+  begin
+    LItem := TMenuItem.Create(Self);
+    LItem.Text := TreeMenuEntries[LIndex].Caption;
+    LItem.Tag := LIndex;
+    LItem.OnClick := TreeItemClick;
+    LItem.Parent := TreeMenu;
+  end;
+end;
+
+procedure TMainForm.TreeMenuPopup(Sender: TObject);
+var
+  LIndex: Integer;
+begin
+  for LIndex := 0 to TreeMenu.ItemsCount - 1 do
+    TreeMenu.Items[LIndex].IsChecked := TreeMenuEntries[LIndex].IsChecked(Help.TreeOptions);
+end;
+
+procedure TMainForm.TreeItemClick(Sender: TObject);
+begin
+  TreeMenuEntries[TMenuItem(Sender).Tag].Toggle(Help.TreeOptions);
+  HelpManager.TreeOptions := Help.TreeOptions;
 end;
 
 { ---- help ---- }
@@ -230,6 +275,8 @@ begin
   begin
     if SwitchValue('helpsearch', LValue) then
       HelpManager.ShowSearch(LValue);
+    if SwitchValue('menu', LValue) then
+      TreeButton.DropDown;
     if FF1Control <> nil then
     begin
       FF1Control.SetFocus;

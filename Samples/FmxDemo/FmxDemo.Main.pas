@@ -10,6 +10,9 @@ unit FmxDemo.Main;
     -find=<text>           find text in the current topic
     -scroll=<n>            scroll to n logical pixels
     -zoom=<percent>        zoom of the viewer
+    -tree=<name>:<value>,...
+    -treelater=<...>       options of the contents tree, from the start and at
+                           run time (see CWS.Help.Demo.TreeOptions)
     -search=<text>         open the Search tab and run the query
     -open=<n>              open search result n (0-based)
     -helpsearch=<text>     open the help window on the Search tab
@@ -71,7 +74,7 @@ var
 implementation
 
 uses
-  System.IOUtils, FMX.Graphics, CWS.Help.Fmx.Viewer
+  System.IOUtils, FMX.Graphics, CWS.Help.Fmx.Viewer, CWS.Help.Demo.TreeOptions
   {$IFDEF MSWINDOWS}, Winapi.Windows, FMX.Platform.Win{$ENDIF};
 
 {$R *.fmx}
@@ -159,6 +162,8 @@ begin
   Help.OnAppLink := HelpAppLink;
   Help.OnTopicChange := HelpTopicChange;
   ZipCheck.Enabled := TFile.Exists(FZipFile);
+  ApplyTreeSwitches(Help.TreeOptions, TTimer.Create(Self));
+  HelpManager.TreeOptions := Help.TreeOptions;
   if SwitchValue('dark', LValue) then
     DarkCheck.IsChecked := True;
   if SwitchValue('zip', LValue) and ZipCheck.Enabled then

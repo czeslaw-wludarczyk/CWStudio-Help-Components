@@ -23,6 +23,7 @@ uses
   CWS.Help.Vcl.Viewer in '..\..\Source\Vcl\CWS.Help.Vcl.Viewer.pas',
   CWS.Help.Vcl.Container in '..\..\Source\Vcl\CWS.Help.Vcl.Container.pas',
   CWS.Help.Vcl.HelpForm in '..\..\Source\Vcl\CWS.Help.Vcl.HelpForm.pas',
+  CWS.Help.Demo.TreeOptions in '..\CWS.Help.Demo.TreeOptions.pas',
   DemoMain in 'DemoMain.pas' {MainForm};
 
 {$R 'VclDemo.res'}

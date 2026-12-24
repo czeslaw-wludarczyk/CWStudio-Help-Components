@@ -7,9 +7,13 @@ unit VclFluentDemo.Main;
   Command line (all optional, used for automated checks; the FMX WinUI demo has
   the same switches except the ones marked "VCL only"):
     -topic=<ref[#anchor]>  open a topic
+    -menu                  open the "Tree options" menu
     -find=<text>           find text in the current topic
     -scroll=<n>            scroll to n logical pixels
     -zoom=<percent>        zoom of the viewer
+    -tree=<name>:<value>,...
+    -treelater=<...>       options of the contents tree, from the start and at
+                           run time (see CWS.Help.Demo.TreeOptions)
     -search=<text>         open the Search tab and run the query
     -open=<n>              open search result n (0-based)
     -helpsearch=<text>     open the help window on the Search tab
@@ -30,9 +34,9 @@ unit VclFluentDemo.Main;
 interface
 
 uses
-  System.SysUtils, System.Classes,
-  Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.StdCtrls, Vcl.ExtCtrls,
-  CWSButton,
+  System.SysUtils, System.Types, System.Classes,
+  Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.Menus,
+  CWSButton, CWSPopupMenu,
   CWS.Help.Vcl.Container, CWS.Help.Vcl.HelpForm;
 
 type
@@ -43,6 +47,8 @@ type
     HelpButton: TCWSButton;
     Ctx100Button: TCWSButton;
     Ctx200Button: TCWSButton;
+    TreeButton: TCWSButton;
+    TreeMenu: TCWSPopupMenu;
     CreditText: TLabel;
     Help: TCWSHelpContainer;
     HelpManager: TCWSHelpManager;
@@ -52,6 +58,7 @@ type
     procedure ThemeButtonClick(Sender: TObject);
     procedure AccentButtonClick(Sender: TObject);
     procedure HelpButtonClick(Sender: TObject);
+    procedure TreeButtonClick(Sender: TObject);
   private
     FAccentIndex: Integer;
     FAccent: TColor;
@@ -63,6 +70,8 @@ type
     procedure SetTheme(ADark: Boolean);
     procedure ApplyTheme;
     procedure ApplyButtonColors(AButton: TCWSButton);
+    procedure BuildTreeMenu;
+    procedure TreeItemClick(Sender: TObject);
     procedure HelpAppLink(Sender: TObject; const AAction: string; AParams: TStrings);
     procedure HelpTopicChange(Sender: TObject; const ATopic: string);
     function SwitchValue(const AName: string; out AValue: string): Boolean;
@@ -81,7 +90,7 @@ uses
   System.IOUtils,
   Winapi.Windows, Winapi.DwmApi, Vcl.Dialogs,
   CWSFluentColorsMulti,
-  CWS.Help.Vcl.Canvas, CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Fluent;
+  CWS.Help.Vcl.Canvas, CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Fluent, CWS.Help.Demo.TreeOptions;
 
 {$R *.dfm}
 
@@ -148,6 +157,9 @@ begin
   TCWSHelpFluentSkin.Attach(Help);
   TCWSHelpFluentSkin.Attach(HelpManager);
 
+  BuildTreeMenu;
+  ApplyTreeSwitches(Help.TreeOptions, TTimer.Create(Self));
+  HelpManager.TreeOptions := Help.TreeOptions;
   Help.OnAppLink := HelpAppLink;
   Help.OnTopicChange := HelpTopicChange;
   Ctx100Button.HelpContext := 100;
@@ -215,6 +227,12 @@ begin
   for LIndex := 0 to TopBar.ControlCount - 1 do
     if TopBar.Controls[LIndex] is TCWSButton then
       ApplyButtonColors(TCWSButton(TopBar.Controls[LIndex]));
+  TreeMenu.BackgroundColor := flNeutralBackground1;
+  TreeMenu.BorderColor := flNeutralStroke1;
+  TreeMenu.TextColor := flNeutralForeground1;
+  TreeMenu.HighlightColor := flNeutralBackground1Hover;
+  TreeMenu.HighlightTextColor := flNeutralForeground1Hover;
+  TreeMenu.SeparatorColor := flNeutralStroke1;
 end;
 
 procedure TMainForm.ApplyButtonColors(AButton: TCWSButton);
@@ -229,6 +247,40 @@ begin
   AButton.CaptionColorNormal := flNeutralForeground1;
   AButton.CaptionColorHover := flNeutralForeground1Hover;
   AButton.CaptionColorPressed := flNeutralForeground1Pressed;
+end;
+
+{ ---- tree options ---- }
+
+procedure TMainForm.BuildTreeMenu;
+var
+  LIndex: Integer;
+  LItem: TMenuItem;
+begin
+  for LIndex := Low(TreeMenuEntries) to High(TreeMenuEntries) do
+  begin
+    LItem := TMenuItem.Create(Self);
+    LItem.Caption := TreeMenuEntries[LIndex].Caption;
+    LItem.Tag := LIndex;
+    LItem.OnClick := TreeItemClick;
+    TreeMenu.Items.Add(LItem);
+  end;
+end;
+
+procedure TMainForm.TreeButtonClick(Sender: TObject);
+var
+  LIndex: Integer;
+  LPoint: TPoint;
+begin
+  for LIndex := 0 to TreeMenu.Items.Count - 1 do
+    TreeMenu.Items[LIndex].Checked := TreeMenuEntries[LIndex].IsChecked(Help.TreeOptions);
+  LPoint := TreeButton.ClientToScreen(Point(0, TreeButton.Height));
+  TreeMenu.Popup(LPoint.X, LPoint.Y);
+end;
+
+procedure TMainForm.TreeItemClick(Sender: TObject);
+begin
+  TreeMenuEntries[TMenuItem(Sender).Tag].Toggle(Help.TreeOptions);
+  HelpManager.TreeOptions := Help.TreeOptions;
 end;
 
 { ---- help ---- }
@@ -329,6 +381,8 @@ begin
       TWinControl(Help.FindComponent('FindEdit')).SetFocus;
     if SwitchValue('helpsearch', LValue) then
       HelpManager.ShowSearch(LValue);
+    if SwitchValue('menu', LValue) then
+      TreeButtonClick(nil);
     if FF1Control <> nil then
     begin
       FF1Control.SetFocus;

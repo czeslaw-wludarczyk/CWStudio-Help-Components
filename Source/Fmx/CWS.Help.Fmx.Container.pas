@@ -55,16 +55,35 @@ type
   TCWSHelpStyledTreeView = class(TTreeView)
   private
     FOnStyled: TNotifyEvent;
+    FOptions: TCWSHelpTreeOptions;
+    FHintItem: TTreeViewItem;
+    FClicking: Boolean;
+    FSelectionMoved: Boolean;
+    procedure UpdateHint;
   protected
     procedure ApplyStyle; override;
     procedure DoMouseLeave; override;
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Single); override;
+    procedure MouseMove(Shift: TShiftState; X, Y: Single); override;
   public
+    /// <summary>AOptions stays with the owner of the tree.</summary>
+    constructor CreateFor(AOwner: TComponent; AOptions: TCWSHelpTreeOptions);
+    /// <summary>Scrolls as little as possible until the row of AItem is visible.</summary>
+    procedure ScrollToItem(AItem: TTreeViewItem);
+    /// <summary>The selection is changed by the mouse, not by a key or by code.</summary>
+    property Clicking: Boolean read FClicking;
+    /// <summary>The topic changed without the tree: a click on the selected item is a
+    /// choice, as a click on another one (OnChange fires).</summary>
+    property SelectionMoved: Boolean read FSelectionMoved write FSelectionMoved;
     property OnStyled: TNotifyEvent read FOnStyled write FOnStyled;
   end;
 
+  /// <summary>A topic (TagObject) or a heading of it (AnchorId).</summary>
   TCWSHelpStyledTreeItem = class(TTreeViewItem)
   private
     FOnStyled: TNotifyEvent;
+    FOptions: TCWSHelpTreeOptions;
+    FAnchorId: string;
     FSelRect: TRectangle;
     FButton: TControl;
     FPainter: TCWSHelpChromePainter;
@@ -72,13 +91,24 @@ type
     function RowRect: TRectF;
     procedure SetHot(AValue: Boolean);
   protected
+    procedure SetIsExpanded(const AValue: Boolean); override;
     procedure ApplyStyle; override;
     procedure FreeStyle; override;
     procedure Paint; override;
     procedure DoMouseEnter; override;
     procedure DoMouseLeave; override;
   public
+    constructor CreateFor(AOwner: TComponent; AOptions: TCWSHelpTreeOptions);
     function PointInObject(X, Y: Single): Boolean; override;
+    /// <summary>Expand button and offset of the children of the options.</summary>
+    procedure ApplyOptions;
+    /// <summary>Shows the state of IsExpanded in the button. The tree does not do it for
+    /// an item that got its first children after the change.</summary>
+    procedure RefreshButton;
+    /// <summary>The end of the text is outside of the tree.</summary>
+    function IsCutOff: Boolean;
+    /// <summary>Anchor of a heading; '' = the item is a topic.</summary>
+    property AnchorId: string read FAnchorId write FAnchorId;
     /// <summary>Paints the row and the expand button (nil = the style does).</summary>
     property Painter: TCWSHelpChromePainter read FPainter write FPainter;
     /// <summary>Selection background drawn by the container (owned by the style).</summary>
@@ -276,7 +306,15 @@ type
     FHistory: TList<THistoryEntry>;
     FHistoryIndex: Integer;
     FCurrentTopic: TCWSHelpTopic;
-    FTreeItems: TDictionary<TCWSHelpTopic, TTreeViewItem>;
+    FTreeItems: TDictionary<TCWSHelpTopic, TCWSHelpStyledTreeItem>;
+    FHeadingItems: TList<TCWSHelpStyledTreeItem>;
+    FTreeOptions: TCWSHelpTreeOptions;
+    FAppliedOptions: TCWSHelpTreeOptions;
+    /// <summary>Topic of the tree: selected and with its headings below it. The current
+    /// topic, unless SyncSelection is off.</summary>
+    FTreeTopic: TCWSHelpTopic;
+    FTreeChoice: Boolean;
+    FKeepTree: Boolean;
     FSyncing: Boolean;
     FResults: TArray<TCWSHelpSearchResult>;
     FResultRows: TList<TCWSHelpResultItem>;
@@ -295,6 +333,7 @@ type
     procedure SetHomeTopic(const AValue: string);
     procedure SetShowOutline(const AValue: Boolean);
     procedure SetShowToolbar(const AValue: Boolean);
+    procedure SetTreeOptions(const AValue: TCWSHelpTreeOptions);
     function GetOutlineWidth: Integer;
     procedure SetOutlineWidth(const AValue: Integer);
     procedure SetChromeTheme(const AValue: TCWSHelpChromeTheme);
@@ -311,9 +350,19 @@ type
     procedure ReleaseProject;
     procedure ActivateProject;
     procedure ProjectChanged(Sender: TObject);
+    function AllTreeItems: TArray<TCWSHelpStyledTreeItem>;
+    function NewTreeItem(const AText: string): TCWSHelpStyledTreeItem;
     procedure BuildTree;
     procedure AddTreeItems(AParent: TFmxObject; ATopic: TCWSHelpTopic);
-    procedure SelectTreeTopic(ATopic: TCWSHelpTopic);
+    procedure BeginTreeUpdate;
+    procedure RemoveHeadings;
+    procedure AddHeadings;
+    procedure RefreshHeadings;
+    procedure ExpandTree;
+    procedure ExpandTopic;
+    procedure SyncTree;
+    procedure ApplyTreeMetrics;
+    procedure TreeOptionsChange(Sender: TObject);
     function Navigate(ATopic: TCWSHelpTopic; const AAnchor: string): Boolean;
     procedure SaveScrollPosition;
     procedure PushHistory(ATopic: TCWSHelpTopic; const AAnchor: string);
@@ -328,7 +377,7 @@ type
     procedure ApplyChrome;
     function ResolveDark: Boolean;
     procedure ApplyEditStyle(AEdit: TEdit);
-    procedure ApplyTreeItemColors(AItem: TTreeViewItem);
+    procedure ApplyTreeItemColors(AItem: TCWSHelpStyledTreeItem);
     procedure TreeApplyStyle(Sender: TObject);
     procedure ItemApplyStyle(Sender: TObject);
     procedure UpdateSelection;
@@ -475,6 +524,8 @@ type
     property ShowToolbar: Boolean read FShowToolbar write SetShowToolbar default True;
     property OutlineWidth: Integer read GetOutlineWidth write SetOutlineWidth
       default CWSHelpDefaultOutlineWidth;
+    /// <summary>What the contents tree shows and does.</summary>
+    property TreeOptions: TCWSHelpTreeOptions read FTreeOptions write SetTreeOptions;
     property ChromeTheme: TCWSHelpChromeTheme read FChromeTheme write SetChromeTheme default cctAuto;
     property OnLinkClick: TCWSHelpLinkClickEvent read FOnLinkClick write FOnLinkClick;
     /// <summary>Fires before the container follows a link to a topic ("topic:id" or
@@ -491,7 +542,7 @@ type
 implementation
 
 uses
-  System.Math, System.StrUtils, System.IOUtils, FMX.Forms, CWS.Help.Core.Content;
+  System.Math, System.StrUtils, System.IOUtils, FMX.Forms, FMX.Ani, CWS.Help.Core.Content;
 
 type
   TStyledAccess = class(TStyledControl);
@@ -507,6 +558,8 @@ type
   end;
 
 const
+  /// <summary>Headings in the tree of the built-in look.</summary>
+  HeadingFontSize = 11;
   OverlayBarWidth = 16; // room for scroll bars over the tree and the results
   ToolbarHeight = 36;
   ToolbarPadding = 4;
@@ -597,6 +650,62 @@ end;
 
 { TCWSHelpStyledTreeView }
 
+constructor TCWSHelpStyledTreeView.CreateFor(AOwner: TComponent; AOptions: TCWSHelpTreeOptions);
+begin
+  inherited Create(AOwner);
+  FOptions := AOptions;
+end;
+
+procedure TCWSHelpStyledTreeView.MouseDown(Button: TMouseButton; Shift: TShiftState;
+  X, Y: Single);
+var
+  LSelected: TTreeViewItem;
+begin
+  LSelected := Selected;
+  FClicking := Button = TMouseButton.mbLeft;
+  try
+    inherited;
+    if FClicking and FSelectionMoved and (LSelected <> nil) and (Selected = LSelected) and
+      (ItemByPoint(X, Y) = LSelected) then
+      DoChange;
+  finally
+    FClicking := False;
+  end;
+end;
+
+procedure TCWSHelpStyledTreeView.MouseMove(Shift: TShiftState; X, Y: Single);
+begin
+  inherited;
+  UpdateHint;
+end;
+
+/// <summary>The form reads the hint after each mouse move, but not again while the pointer
+/// stays over the same control: over another row there is none for one move.</summary>
+procedure TCWSHelpStyledTreeView.UpdateHint;
+var
+  LSame: Boolean;
+begin
+  LSame := HoveredItem = FHintItem;
+  FHintItem := HoveredItem;
+  if LSame and FOptions.ShowHints and (HoveredItem is TCWSHelpStyledTreeItem) and
+    TCWSHelpStyledTreeItem(HoveredItem).IsCutOff then
+    Hint := HoveredItem.Text
+  else
+    Hint := '';
+end;
+
+procedure TCWSHelpStyledTreeView.ScrollToItem(AItem: TTreeViewItem);
+var
+  LTop, LView: Single;
+begin
+  if (AItem = nil) or (Content = nil) or (ClientHeight <= 0) then
+    Exit;
+  LTop := Content.AbsoluteToLocal(AItem.LocalToAbsolute(PointF(0, 0))).Y;
+  LView := Min(LTop, Max(ViewportPosition.Y, LTop + AItem.Height - ClientHeight));
+  if not SameValue(LView, ViewportPosition.Y, 0.5) then
+    ViewportPosition := PointF(ViewportPosition.X, LView);
+end;
+
 procedure TCWSHelpStyledTreeView.ApplyStyle;
 begin
   inherited;
@@ -618,12 +727,72 @@ end;
 
 { TCWSHelpStyledTreeItem }
 
+constructor TCWSHelpStyledTreeItem.CreateFor(AOwner: TComponent; AOptions: TCWSHelpTreeOptions);
+begin
+  inherited Create(AOwner);
+  FOptions := AOptions;
+  ApplyOptions;
+end;
+
+procedure TCWSHelpStyledTreeItem.ApplyOptions;
+begin
+  if FOptions.Indent > 0 then
+    CustomChildrenOffset := FOptions.Indent
+  else
+    CustomChildrenOffset := -1;
+  if FButton <> nil then
+  begin
+    // the tree itself sets Visible, by the number of children
+    FButton.Opacity := IfThen(FOptions.ShowExpandButtons, 1, 0);
+    FButton.HitTest := FOptions.ShowExpandButtons;
+  end;
+end;
+
+procedure TCWSHelpStyledTreeItem.RefreshButton;
+begin
+  if FButton <> nil then
+    TAnimator.StartTriggerAnimation(FButton, Self, 'IsExpanded');
+end;
+
+procedure TCWSHelpStyledTreeItem.SetIsExpanded(const AValue: Boolean);
+begin
+  if AValue or FOptions.ShowExpandButtons then
+    inherited;
+end;
+
+function TCWSHelpStyledTreeItem.IsCutOff: Boolean;
+var
+  LText: TControl;
+  LLayout: TTextLayout;
+  LTree: TCustomTreeView;
+  LWidth: Single;
+begin
+  Result := False;
+  LTree := TreeView;
+  if (LTree = nil) or not FindStyleResource<TControl>('text', LText) then
+    Exit;
+  LLayout := TTextLayoutManager.DefaultTextLayout.Create;
+  try
+    LLayout.BeginUpdate;
+    LLayout.Font := ResultingTextSettings.Font;
+    LLayout.WordWrap := False;
+    LLayout.Text := Text;
+    LLayout.EndUpdate;
+    LWidth := LLayout.TextWidth;
+  finally
+    LLayout.Free;
+  end;
+  Result := LTree.AbsoluteToLocal(LText.LocalToAbsolute(PointF(LWidth, 0))).X >
+    LTree.LocalRect.Left + TCWSHelpStyledTreeView(LTree).ClientWidth - Margins.Right;
+end;
+
 procedure TCWSHelpStyledTreeItem.ApplyStyle;
 begin
   FSelRect := nil;
   inherited;
   if not FindStyleResource<TControl>('button', FButton) then
     FButton := nil;
+  ApplyOptions;
   if Assigned(FOnStyled) then
     FOnStyled(Self);
 end;
@@ -685,12 +854,12 @@ begin
   if FPainter = nil then
     Exit;
   LStates := [];
-  if FHot then
+  if FHot and FOptions.HotTrack then
     Include(LStates, hcsHot);
   if IsSelected then
     Include(LStates, hcsSelected);
   FPainter.PaintRow(Canvas, RowRect, LStates, AbsoluteOpacity);
-  if (FButton <> nil) and FButton.Visible then
+  if (FButton <> nil) and FButton.Visible and FOptions.ShowExpandButtons then
     FPainter.PaintChevron(Canvas, AbsoluteToLocal(FButton.AbsoluteRect), IsExpanded,
       AbsoluteOpacity);
 end;
@@ -1163,7 +1332,11 @@ begin
   inherited Create(AOwner);
   FHistory := TList<THistoryEntry>.Create;
   FHistoryIndex := -1;
-  FTreeItems := TDictionary<TCWSHelpTopic, TTreeViewItem>.Create;
+  FTreeItems := TDictionary<TCWSHelpTopic, TCWSHelpStyledTreeItem>.Create;
+  FHeadingItems := TList<TCWSHelpStyledTreeItem>.Create;
+  FTreeOptions := TCWSHelpTreeOptions.Create(Self);
+  FTreeOptions.OnChange := TreeOptionsChange;
+  FAppliedOptions := TCWSHelpTreeOptions.Create;
   FResultRows := TList<TCWSHelpResultItem>.Create;
   FShowOutline := True;
   FShowToolbar := True;
@@ -1268,7 +1441,7 @@ begin
   FTabSearch.Align := TAlignLayout.Client;
   FTabSearch.Visible := False;
 
-  FTree := TCWSHelpStyledTreeView.Create(Self);
+  FTree := TCWSHelpStyledTreeView.CreateFor(Self, FTreeOptions);
   FTree.Stored := False;
   FTree.Parent := FTabContents;
   FTree.Align := TAlignLayout.Client;
@@ -1340,12 +1513,16 @@ destructor TCWSHelpContainer.Destroy;
 begin
   FSearchTimer.Enabled := False;
   FViewer.OnDocumentChange := nil;
+  FTreeOptions.OnChange := nil;
   ReleaseProject;
   FResultRows.Free;
+  FHeadingItems.Free;
   FTreeItems.Free;
   FHistory.Free;
+  FAppliedOptions.Free;
   inherited;
   FPainter.Free; // the parts refer to it
+  FTreeOptions.Free;
 end;
 
 function TCWSHelpContainer.NewButton(const AText: string; AWidth: Single;
@@ -1454,6 +1631,11 @@ begin
   FSplitter.Visible := AValue;
 end;
 
+procedure TCWSHelpContainer.SetTreeOptions(const AValue: TCWSHelpTreeOptions);
+begin
+  FTreeOptions.Assign(AValue);
+end;
+
 procedure TCWSHelpContainer.SetShowToolbar(const AValue: Boolean);
 begin
   if AValue <> FShowToolbar then
@@ -1509,7 +1691,7 @@ begin
   FResultsBox.ShowScrollBars := AValue = nil;
   FTree.BeginUpdate;
   try
-    for LItem in FTreeItems.Values do
+    for LItem in AllTreeItems do
       LItem.Margins.Right := OverlayInset;
   finally
     FTree.EndUpdate;
@@ -1549,7 +1731,6 @@ end;
 procedure TCWSHelpContainer.ApplyChromeMetrics;
 var
   LMetrics: TCWSHelpChromeMetrics;
-  LItem: TTreeViewItem;
   LRow: TCWSHelpResultItem;
   LLeft: Single;
 
@@ -1613,19 +1794,40 @@ begin
   SetHost(FSearchHost);
   FSearchBar.Height := SearchBarPadding.Top + LMetrics.ControlHeight + SearchBarPadding.Bottom;
   FSplitter.Slim := FPainter <> nil;
+  ApplyTreeMetrics;
+  for LRow in FResultRows do
+    LRow.Painter := FPainter;
+end;
+
+/// <summary>Painter, sizes and expand buttons of the tree.</summary>
+procedure TCWSHelpContainer.ApplyTreeMetrics;
+var
+  LItem: TCWSHelpStyledTreeItem;
+  LMargin, LHeight: Single;
+begin
+  LMargin := 0;
+  LHeight := 0; // from the style
+  if FPainter <> nil then
+  begin
+    LMargin := FPainter.Metrics.TreeMargin;
+    LHeight := FPainter.Metrics.TreeRowHeight;
+  end;
+  if FTreeOptions.RowHeight > 0 then
+    LHeight := FTreeOptions.RowHeight;
   FTree.BeginUpdate;
   try
-    for LItem in FTreeItems.Values do
+    for LItem in AllTreeItems do
     begin
-      TCWSHelpStyledTreeItem(LItem).Painter := FPainter;
-      LItem.Margins.Left := LMetrics.TreeMargin;
+      LItem.Painter := FPainter;
+      LItem.Margins.Left := LMargin;
+      LItem.ApplyOptions;
     end;
-    FTree.ItemHeight := LMetrics.TreeRowHeight;
+    FTree.ItemHeight := LHeight;
   finally
     FTree.EndUpdate;
   end;
-  for LRow in FResultRows do
-    LRow.Painter := FPainter;
+  FTree.RealignContent; // another indent
+  FTree.Repaint;
 end;
 
 procedure TCWSHelpContainer.ApplyFont(const ASettings: ITextSettings; ASmall: Boolean);
@@ -1670,8 +1872,10 @@ begin
   if FOwnedProject <> nil then
     FOwnedProject.OnChange := nil;
   FCurrentTopic := nil;
+  FTreeTopic := nil;
   FSyncing := True;
   try
+    FHeadingItems.Clear;
     FTreeItems.Clear;
     FTree.Clear;
   finally
@@ -1747,31 +1951,51 @@ begin
     RefreshProject;
 end;
 
-procedure TCWSHelpContainer.ApplyTreeItemColors(AItem: TTreeViewItem);
+{ ---- contents tree ---- }
+
+function TCWSHelpContainer.AllTreeItems: TArray<TCWSHelpStyledTreeItem>;
 begin
+  Result := FTreeItems.Values.ToArray + FHeadingItems.ToArray;
+end;
+
+procedure TCWSHelpContainer.ApplyTreeItemColors(AItem: TCWSHelpStyledTreeItem);
+var
+  LHeading: Boolean;
+begin
+  LHeading := AItem.AnchorId <> '';
   AItem.StyledSettings := AItem.StyledSettings - [TStyledSetting.FontColor];
-  AItem.TextSettings.FontColor := FPalette.Text;
-  ApplyFont(AItem, False);
+  AItem.TextSettings.FontColor := IfThen(LHeading, FPalette.TextDim, FPalette.Text);
+  ApplyFont(AItem, LHeading);
+  if LHeading and (FPainter = nil) then
+  begin
+    AItem.StyledSettings := AItem.StyledSettings - [TStyledSetting.Size];
+    AItem.TextSettings.Font.Size := HeadingFontSize;
+  end;
+end;
+
+function TCWSHelpContainer.NewTreeItem(const AText: string): TCWSHelpStyledTreeItem;
+begin
+  Result := TCWSHelpStyledTreeItem.CreateFor(FTree, FTreeOptions);
+  Result.Text := AText;
+  Result.Margins.Right := OverlayInset;
+  if FPainter <> nil then
+    Result.Margins.Left := FPainter.Metrics.TreeMargin;
+  Result.Painter := FPainter;
+  Result.OnStyled := ItemApplyStyle;
 end;
 
 procedure TCWSHelpContainer.AddTreeItems(AParent: TFmxObject; ATopic: TCWSHelpTopic);
 var
-  LItem: TTreeViewItem;
+  LItem: TCWSHelpStyledTreeItem;
   LIndex: Integer;
   LTitle: string;
 begin
-  LItem := TCWSHelpStyledTreeItem.Create(FTree);
   LTitle := ATopic.Title;
   if LTitle = '' then
     LTitle := ATopic.Id;
-  LItem.Text := LTitle;
+  LItem := NewTreeItem(LTitle);
   LItem.TagObject := ATopic;
-  LItem.Margins.Right := OverlayInset;
-  if FPainter <> nil then
-    LItem.Margins.Left := FPainter.Metrics.TreeMargin;
-  TCWSHelpStyledTreeItem(LItem).Painter := FPainter;
   ApplyTreeItemColors(LItem);
-  TCWSHelpStyledTreeItem(LItem).OnStyled := ItemApplyStyle;
   LItem.Parent := AParent;
   FTreeItems.AddOrSetValue(ATopic, LItem);
   for LIndex := 0 to ATopic.ChildCount - 1 do
@@ -1785,55 +2009,275 @@ begin
   FSyncing := True;
   FTree.BeginUpdate;
   try
+    FHeadingItems.Clear;
     FTreeItems.Clear;
     FTree.Clear;
+    FTreeTopic := nil;
     if FActive <> nil then
       for LIndex := 0 to FActive.RootCount - 1 do
         AddTreeItems(FTree, FActive.Roots[LIndex]);
-    FTree.ExpandAll;
+    if FTreeOptions.ExpandOnLoad or not FTreeOptions.ShowExpandButtons then
+      FTree.ExpandAll;
   finally
     FTree.EndUpdate;
     FSyncing := False;
   end;
 end;
 
-procedure TCWSHelpContainer.SelectTreeTopic(ATopic: TCWSHelpTopic);
+/// <summary>For changes of the items: FMX draws its selection from the visible range,
+/// which is wrong until EndUpdate. So nothing may be selected meanwhile.</summary>
+procedure TCWSHelpContainer.BeginTreeUpdate;
+begin
+  FTree.Selected := nil;
+  FTree.BeginUpdate;
+end;
+
+procedure TCWSHelpContainer.RemoveHeadings;
+var
+  LItems: TArray<TCWSHelpStyledTreeItem>;
+  LItem: TCWSHelpStyledTreeItem;
+begin
+  LItems := FHeadingItems.ToArray;
+  FHeadingItems.Clear;
+  for LItem in LItems do
+    LItem.Free;
+end;
+
+/// <summary>The headings of FTreeTopic, above the topics below it.</summary>
+procedure TCWSHelpContainer.AddHeadings;
+var
+  LTopicItem, LItem: TCWSHelpStyledTreeItem;
+  LDocument, LParsed: TCWSHelpDocument;
+  LHeading: TCWSHelpHeading;
+begin
+  if (FTreeTopic = nil) or not FTreeOptions.ShowHeadings or
+    not FTreeItems.TryGetValue(FTreeTopic, LTopicItem) then
+    Exit;
+  LParsed := nil;
+  try
+    if FTreeTopic = FCurrentTopic then
+      LDocument := FViewer.Document
+    else
+    begin
+      // no GetDocument: it could free the document of the viewer (CacheSize)
+      LParsed := FActive.ParseTopic(FTreeTopic);
+      LDocument := LParsed;
+    end;
+    for LHeading in FTreeOptions.Headings(LDocument) do
+    begin
+      LItem := NewTreeItem(LHeading.PlainText);
+      LItem.AnchorId := LHeading.AnchorId;
+      ApplyTreeItemColors(LItem);
+      LTopicItem.InsertObject(FHeadingItems.Count, LItem);
+      FHeadingItems.Add(LItem);
+    end;
+    LTopicItem.RefreshButton;
+  finally
+    LParsed.Free;
+  end;
+end;
+
+/// <summary>Makes FCurrentTopic the topic of the tree.</summary>
+procedure TCWSHelpContainer.SyncTree;
+var
+  LItem: TCWSHelpStyledTreeItem;
+  LExpand: Boolean;
+begin
+  if FKeepTree then
+    Exit;
+  // the first topic after loading is always shown
+  if not FTreeOptions.SyncSelection and not FTreeChoice and (FTreeTopic <> nil) then
+  begin
+    FTree.SelectionMoved := True;
+    Exit;
+  end;
+  LItem := nil;
+  FSyncing := True;
+  try
+    LExpand := FTreeOptions.ExpandCurrent or not FTreeOptions.ShowExpandButtons or
+      ((FTreeTopic = FCurrentTopic) and (FCurrentTopic <> nil) and
+      FTreeItems.TryGetValue(FCurrentTopic, LItem) and LItem.IsExpanded);
+    LItem := nil;
+    BeginTreeUpdate;
+    try
+      RemoveHeadings;
+      FTreeTopic := FCurrentTopic;
+      if (FCurrentTopic <> nil) and FTreeItems.TryGetValue(FCurrentTopic, LItem) then
+      begin
+        AddHeadings;
+        if LExpand or (FCurrentTopic.ChildCount = 0) then
+          LItem.IsExpanded := LExpand;
+      end;
+    finally
+      FTree.EndUpdate;
+    end;
+    if LItem <> nil then
+    begin
+      FTree.Selected := LItem; // opens the path to it
+      FTree.SelectionMoved := False;
+    end;
+  finally
+    FSyncing := False;
+  end;
+  UpdateSelection;
+  FTree.ScrollToItem(LItem);
+end;
+
+/// <summary>Other headings below the same topic; the rest of the tree stays as it is.</summary>
+procedure TCWSHelpContainer.RefreshHeadings;
+var
+  LTopicItem, LItem, LSelected: TCWSHelpStyledTreeItem;
+  LAnchor: string;
+  LExpanded: Boolean;
+  LPosition: TPointF;
+begin
+  if (FTreeTopic = nil) or not FTreeItems.TryGetValue(FTreeTopic, LTopicItem) then
+    Exit;
+  LPosition := FTree.ViewportPosition;
+  FSyncing := True;
+  try
+    LAnchor := '';
+    LSelected := TCWSHelpStyledTreeItem(FTree.Selected);
+    if LSelected <> nil then
+      LAnchor := LSelected.AnchorId;
+    BeginTreeUpdate;
+    try
+      LExpanded := LTopicItem.IsExpanded or
+        ((FHeadingItems.Count = 0) and FTreeOptions.ExpandCurrent);
+      RemoveHeadings;
+      AddHeadings;
+      LTopicItem.IsExpanded := LExpanded or not FTreeOptions.ShowExpandButtons;
+    finally
+      FTree.EndUpdate;
+    end;
+    if LAnchor <> '' then
+    begin
+      LSelected := LTopicItem;
+      for LItem in FHeadingItems do
+        if LItem.AnchorId = LAnchor then
+          LSelected := LItem;
+    end;
+    FTree.Selected := LSelected; // scrolls to it
+    FTree.ViewportPosition := LPosition;
+  finally
+    FSyncing := False;
+  end;
+  UpdateSelection;
+end;
+
+/// <summary>Opens the tree as after loading; the selection stays.</summary>
+procedure TCWSHelpContainer.ExpandTree;
 var
   LItem: TTreeViewItem;
-  LParent: TFmxObject;
 begin
-  if ATopic = nil then
-    Exit;
-  if FTreeItems.TryGetValue(ATopic, LItem) then
-  begin
-    FSyncing := True;
-    try
-      LParent := LItem.Parent;
-      while LParent is TTreeViewItem do
+  FTree.BeginUpdate;
+  try
+    if FTreeOptions.ExpandOnLoad or not FTreeOptions.ShowExpandButtons then
+      FTree.ExpandAll
+    else
+    begin
+      FTree.CollapseAll;
+      if FTreeOptions.ExpandCurrent then
+        ExpandTopic;
+      if FTree.Selected <> nil then
       begin
-        TTreeViewItem(LParent).IsExpanded := True;
-        LParent := LParent.Parent;
+        LItem := FTree.Selected.ParentItem;
+        while LItem <> nil do
+        begin
+          LItem.IsExpanded := True;
+          LItem := LItem.ParentItem;
+        end;
       end;
-      FTree.Selected := LItem;
-      UpdateSelection;
-    finally
-      FSyncing := False;
     end;
+  finally
+    FTree.EndUpdate;
   end;
+  FTree.ScrollToItem(FTree.Selected);
+end;
+
+/// <summary>Opens the topic of the tree.</summary>
+procedure TCWSHelpContainer.ExpandTopic;
+var
+  LItem: TCWSHelpStyledTreeItem;
+begin
+  if (FTreeTopic <> nil) and FTreeItems.TryGetValue(FTreeTopic, LItem) then
+    LItem.IsExpanded := True;
+end;
+
+procedure TCWSHelpContainer.TreeOptionsChange(Sender: TObject);
+var
+  LHeadings, LExpand, LCurrent, LSync, LMetrics: Boolean;
+begin
+  LHeadings := not FTreeOptions.SameHeadings(FAppliedOptions);
+  LExpand := (FTreeOptions.ExpandOnLoad <> FAppliedOptions.ExpandOnLoad) or
+    (FAppliedOptions.ShowExpandButtons and not FTreeOptions.ShowExpandButtons);
+  LCurrent := FTreeOptions.ExpandCurrent and not FAppliedOptions.ExpandCurrent;
+  LSync := FTreeOptions.SyncSelection and (FTreeTopic <> FCurrentTopic);
+  LMetrics := (FTreeOptions.ShowExpandButtons <> FAppliedOptions.ShowExpandButtons) or
+    (FTreeOptions.Indent <> FAppliedOptions.Indent) or
+    (FTreeOptions.RowHeight <> FAppliedOptions.RowHeight);
+  FAppliedOptions.Assign(FTreeOptions);
+  if LMetrics then
+  begin
+    ApplyTreeMetrics;
+    FTree.ScrollToItem(FTree.Selected);
+  end;
+  if FTreeItems.Count > 0 then
+  begin
+    if LSync then
+      SyncTree
+    else if LHeadings then
+      RefreshHeadings;
+    if LExpand then
+      ExpandTree
+    else if LCurrent then
+      ExpandTopic;
+  end;
+  FTree.UpdateHint;
+  FTree.Repaint;
 end;
 
 procedure TCWSHelpContainer.TreeChange(Sender: TObject);
 var
+  LItem: TCWSHelpStyledTreeItem;
   LTopic: TCWSHelpTopic;
 begin
   UpdateSelection;
-  if FSyncing or (FTree.Selected = nil) or not (FTree.Selected.TagObject is TCWSHelpTopic) then
+  if FSyncing or (FTree.Selected = nil) then
     Exit;
-  LTopic := TCWSHelpTopic(FTree.Selected.TagObject);
+  LItem := TCWSHelpStyledTreeItem(FTree.Selected);
+  if LItem.AnchorId <> '' then
+  begin
+    if FTreeTopic = FCurrentTopic then
+      FViewer.ScrollToAnchor(LItem.AnchorId)
+    else
+    begin
+      // SyncSelection is off and the viewer shows another topic
+      FKeepTree := True; // the tree shows the topic already
+      try
+        GoTopic(FTreeTopic, LItem.AnchorId);
+      finally
+        FKeepTree := False;
+      end;
+      FTree.SelectionMoved := False;
+    end;
+    Exit;
+  end;
+  if not (LItem.TagObject is TCWSHelpTopic) then
+    Exit;
+  LTopic := TCWSHelpTopic(LItem.TagObject);
   if LTopic.HasContent then
-    GoTopic(LTopic)
-  else
-    FTree.Selected.IsExpanded := True;
+  begin
+    FTreeChoice := True;
+    try
+      GoTopic(LTopic);
+    finally
+      FTreeChoice := False;
+    end;
+  end
+  else if FTreeOptions.ExpandGroupOnClick then
+    // an arrow key that passes an open group does not close it
+    LItem.IsExpanded := not (FTree.Clicking and LItem.IsExpanded);
 end;
 
 { ---- navigation ---- }
@@ -1903,7 +2347,7 @@ begin
   FCurrentTopic := LTopic;
   SetFindText('');
   FViewer.ClearFind;
-  SelectTreeTopic(FCurrentTopic);
+  SyncTree;
   UpdateBreadcrumbs;
   UpdateCount;
   DoTopicChange(FCurrentTopic.Id);
@@ -2388,15 +2832,15 @@ end;
 
 procedure TCWSHelpContainer.UpdateSelection;
 var
-  LItem: TTreeViewItem;
+  LItem: TCWSHelpStyledTreeItem;
 begin
   if FPainter <> nil then
     FTree.Repaint; // the items paint their rows
-  for LItem in FTreeItems.Values do
-    if TCWSHelpStyledTreeItem(LItem).SelRect <> nil then
+  for LItem in AllTreeItems do
+    if LItem.SelRect <> nil then
     begin
-      TCWSHelpStyledTreeItem(LItem).SelRect.Fill.Color := FPalette.Selected;
-      TCWSHelpStyledTreeItem(LItem).SelRect.Visible := LItem.IsSelected;
+      LItem.SelRect.Fill.Color := FPalette.Selected;
+      LItem.SelRect.Visible := LItem.IsSelected;
     end;
 end;
 
@@ -2431,7 +2875,7 @@ end;
 procedure TCWSHelpContainer.ApplyChrome;
 var
   LRow: TCWSHelpResultItem;
-  LItem: TTreeViewItem;
+  LItem: TCWSHelpStyledTreeItem;
 
   procedure SetBar(ARect: TRectangle; AColor: TAlphaColor; ABorder: Boolean);
   begin
@@ -2498,7 +2942,7 @@ begin
   FTree.NeedStyleLookup;
   FTree.ApplyStyleLookup;
   TreeApplyStyle(FTree);
-  for LItem in FTreeItems.Values do
+  for LItem in AllTreeItems do
   begin
     ApplyTreeItemColors(LItem);
     LItem.NeedStyleLookup;

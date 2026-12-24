@@ -58,7 +58,7 @@ The Core units use only the RTL (`System.*`). They never use `Vcl.*` or `FMX.*`.
 | `CWS.Help.Core.InlineParser` | Inline Markdown: emphasis (CommonMark delimiter algorithm), code spans, links/images, references, autolinks, entities, breaks |
 | `CWS.Help.Core.Parser` | Block Markdown (CommonMark open-block algorithm), tables, callouts, heading ids, `TCWSHelpMarkdownParser` |
 | `CWS.Help.Core.Style` | `TCWSHelpElementStyle`, `TCWSHelpStyleSheet` (Light/Dark presets, JSON, `OnChange`) |
-| `CWS.Help.Core.Viewer` | Shared API of the VCL and FMX controls: event types (`TCWSHelpLinkClickEvent`, `TCWSHelpResolveImageEvent`, ...), zoom limits and steps, `app:` link parameters |
+| `CWS.Help.Core.Viewer` | Shared API of the VCL and FMX controls: event types (`TCWSHelpLinkClickEvent`, `TCWSHelpResolveImageEvent`, ...), `TCWSHelpTreeOptions`, zoom limits and steps, `app:` link parameters |
 | `CWS.Help.Core.Canvas` | `ICWSHelpCanvas`, `ICWSHelpImage`, `ICWSHelpImageProvider`, `TCWSHelpImageResolverProvider` |
 | `CWS.Help.Core.Layout.Types` | Display-list records and `TCWSHelpLayoutData`, caching `TCWSHelpTextMeasurer` |
 | `CWS.Help.Core.InlineLayout` | Line breaking, baseline alignment, preformatted (code) layout with styled spans |
@@ -499,6 +499,7 @@ anchor and scroll position.
 |---|---|
 | `ContentPath` (alias `ContentFolder`), `ResourceName`, `Project` | content; the first one set wins: `Project` (external), `ResourceName`, `ContentPath` |
 | `HomeTopic`, `ShowOutline`, `ShowToolbar`, `OutlineWidth` | |
+| `TreeOptions` | functions and sizes of the contents tree, see [Contents tree options](#contents-tree-options) |
 | `Viewer` | the inner `TCWSHelpViewer` (published sub-component) |
 | `OwnsProject` | True when the container created the project and frees it |
 | `GoTopic(Ref or Topic, Anchor)`, `GoHome`, `GoBack`, `GoForward`, `GoPreviousTopic`, `GoNextTopic`, `GoContext(Ctx)`, `GoKeyword(Kw)` | return False when the target does not exist |
@@ -508,6 +509,31 @@ anchor and scroll position.
 | `Reload`, `RefreshProject` | load the content again; update the view after changing an external project |
 | Events | `OnLinkClick`, `OnTopicLink(Topic, Anchor, var Handled)` (before the container navigates), `OnAppLink`, `OnResolveImage`, `OnTopicChange(Sender, Topic)` |
 | `ChromePainterClass`, `ChromePalette`, `ChromePainter`, `ScrollBarsClass` | another look of the toolbar, tabs, edits, tree and results (`CWS.Help.Vcl.Skin`); nil = native look, which does not use `ChromePalette` (public, not published) |
+
+#### Contents tree options
+
+`TreeOptions` (`TCWSHelpTreeOptions` in `CWS.Help.Core.Viewer`) is the same in VCL and FMX, in the
+container and in the manager, which hands it to the help window. Changes take effect at once and keep the
+selection, the scroll position and, where possible, the open nodes. Use `BeginUpdate` / `EndUpdate`
+around several changes.
+
+| Property | Default | Notes |
+|---|---|---|
+| `ShowHeadings` | True | headings of the current topic as a flat list below it; a click scrolls to the heading without a history entry |
+| `HeadingMinLevel`, `HeadingMaxLevel` | 2, 3 | levels shown (1..6); setting one moves the other along when needed. A level 1 heading at the start of the topic is its title and is left out |
+| `ExpandOnLoad` | True | whole tree open after loading; False = only the path to the current topic. A change at run time opens or closes the tree |
+| `ExpandCurrent` | True | open the node of the current topic; False = the headings stay behind its expand button |
+| `ShowExpandButtons` | True | False = no buttons, the whole tree is open and nothing collapses by mouse, keyboard or code |
+| `ExpandGroupOnClick` | True | a click on a group without content opens or closes it |
+| `SyncSelection` | True | the tree follows links, back / forward and search; False = only clicks and keys in the tree select (the first topic after loading is still selected) |
+| `HotTrack` | True | highlight under the pointer; only with a skin, the native looks have none |
+| `ShowHints` | True | hint with the whole text of a row that is cut off |
+| `Indent`, `RowHeight` | 0 | logical pixels (at most 200), scaled with the DPI; 0 = size of the look |
+
+```pascal
+Help.TreeOptions.HeadingMaxLevel := 2;
+Help.TreeOptions.ShowExpandButtons := False;
+```
 
 ### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Vcl.HelpForm`)
 
@@ -522,6 +548,7 @@ hosting a `TCWSHelpContainer` (`TCWSHelpForm.Instance.Container`).
 | `ContentPath`, `ResourceName`, `Project` | `ResourceName` takes precedence over `ContentPath`; `Project` is external |
 | `FormCaption` | caption of the help window (default: title of the project) |
 | `HomeTopic` | topic shown by `ShowHelp` (default: home topic of the project) |
+| `TreeOptions` | [contents tree](#contents-tree-options) of the help window |
 | `StylePreset: TCWSHelpStylePreset` | `hspLight`, `hspDark` |
 | `FollowVclStyle` | VCL only: use the colours of the active VCL style; overrides `StylePreset` |
 | `Active` | loads the project and registers the viewer; `Project` is nil while inactive |
@@ -735,7 +762,7 @@ expanded under the pointer. Applications that use the library must show the text
 | Skin classes (`CWS.Help.Vcl.Skin`, `CWS.Help.Fmx.Skin`) | scroll bars are an object that paints into the scrolled window; painter with `TCanvas`, device pixels and `PPI` | scroll bars are a control; painter with the FMX canvas and logical pixels |
 | Optional look | `TCWSHelpFluentSkin` (CWStudio Components Library) | `TCWSHelpWinUISkin` (CWStudio FMX Components Library) |
 | Constructor that a `FormClass` overrides | `Create` | `CreateNew` |
-| Contents tree | topics and the H2 / H3 headings of the current topic | topics |
+| Contents tree (`TreeOptions` is the same) | native look: headings in the normal text; an arrow key on a group opens or closes it like a click | native look: headings small and dim; an arrow key on a group only opens it |
 | Container loads its content | when it has a parent | when `ContentPath`, `ResourceName` or `Project` is set |
 | F1 | `System.HelpIntfs`: `WM_HELP` -> `Application.HelpContext` (handled by the VCL) | manager hooks the forms' `OnKeyDown` (chained); `HandleF1`, `HookForm`, `UnhookForm` |
 | `ShowHelpFor` parameter | `TControl` | `TFmxObject` |
@@ -758,6 +785,14 @@ the folder of the component library; without the library only the tests are buil
   line ends of a file are kept. A file that another program changed is only overwritten after a question.
 * Removing a topic takes it out of the contents; its file stays on disk.
 * **Check** (F7) lists broken links and anchors, missing images and files, duplicate ids, unused files.
+* **Find** (Ctrl+F) and **Replace** (Ctrl+H) work in this topic or in all topics; F3 and Shift+F3 go to
+  the next and previous match, Escape closes the bar. In all topics Enter lists the matches in the pane
+  below the text. Plain text only. **Replace all** in all topics asks first and names read-only files.
+* When **Apply** changes the id or the file of a topic, the editor offers to update the links to it in
+  all topics, and the relative links and images of a text that moves to another folder. A text whose
+  links cannot be changed without changing anything else is left alone and named.
+* Every topic keeps its own undo steps, selection and scroll position until the project is closed or its
+  file is read again from disk. Replace and updated links can be undone topic by topic.
 
 Switches: `-topic=id`, `-check`, `-settings=file`, `-light`, `-dark`, `-scale=percent`, `-autoclose=ms`.
 Settings are in `%APPDATA%\CWSHelpEditor\settings.ini`.
@@ -785,14 +820,6 @@ with `{$R 'HelpPack.res'}` in the `.dpr`. Then set `ResourceName := 'HELPPACK'` 
 or the container (the name is `TCWSHelpResourceSource.Create('HELPPACK')` underneath). The
 resource is searched in the main module (`HInstance`); `ContentPath` may point to a folder or a
 `.zip` on disk instead.
-* **Find** (Ctrl+F) and **Replace** (Ctrl+H) work in this topic or in all topics; F3 and Shift+F3 go to
-  the next and previous match, Escape closes the bar. In all topics Enter lists the matches in the pane
-  below the text. Plain text only. **Replace all** in all topics asks first and names read-only files.
-* When **Apply** changes the id or the file of a topic, the editor offers to update the links to it in
-  all topics, and the relative links and images of a text that moves to another folder. A text whose
-  links cannot be changed without changing anything else is left alone and named.
-* Every topic keeps its own undo steps, selection and scroll position until the project is closed or its
-  file is read again from disk. Replace and updated links can be undone topic by topic.
 
 ## Building
 
@@ -880,6 +907,9 @@ mode and zoom. Debug builds report memory leaks on exit.
 | `-search=text`, `-open=N` | run a search on the Search tab, open result `N` |
 | `-helpsearch=text` | open the help window on the Search tab |
 | `-f1=N`, `-f1=Name` | focus the control with `HelpContext = N` or with that name (not in FmxWinUIDemo and VclFluentDemo) and press F1 |
+| `-tree=name:value,...` | options of the contents tree from the start, e.g. `-tree=ShowHeadings:0,RowHeight:40` |
+| `-treelater=name:value,...` | the same at run time, one after another every 500 ms, the first one after 1.5 s |
+| `-menu` | FmxWinUIDemo and VclFluentDemo: open the "Tree options" menu |
 | `-autoclose=ms` | close the demo after a delay (for automated runs) |
 | `-light`, `-accent=RRGGBB` | FmxWinUIDemo and VclFluentDemo: light theme, accent colour of the application (without `-dark` / `-light` it follows Windows) |
 | `-gdi` | VclDemo and VclFluentDemo: force the GDI render mode |
@@ -893,6 +923,8 @@ mode and zoom. Debug builds report memory leaks on exit.
 * **Fluent look**: headings are bold and there are no hover animations, as in the WinUI look. Rows of the
   tree and the results scroll by whole rows. The context menus and hints stay native.
 * **VCL**: the GDI render mode has no anti-aliased rounded shapes (rounded corners, borders).
+* **Contents tree**: `HotTrack` has no effect in the native looks. The headings are a flat list, not nested
+  by level. The native VCL tree rounds `RowHeight` down to an even number of device pixels.
 * **FMX**: the default scroll bars stay light in a dark chrome (the WinUI look has its own).
 * **WinUI look**: headings are bold (the style sheet has no semi-bold); hover and selection change at
   once, without the WinUI animations. As in the built-in look, the toolbar buttons and the tabs take

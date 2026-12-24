@@ -6,7 +6,7 @@ object MainForm: TMainForm
   ClientWidth = 1080
   Color = clBtnFace
   Constraints.MinHeight = 400
-  Constraints.MinWidth = 900
+  Constraints.MinWidth = 1030
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
   Font.Height = -12
@@ -29,9 +29,9 @@ object MainForm: TMainForm
     TabOrder = 0
     object CreditText: TLabel
       AlignWithMargins = True
-      Left = 700
+      Left = 764
       Top = 0
-      Width = 360
+      Width = 300
       Height = 48
       Margins.Left = 0
       Margins.Top = 0
@@ -97,6 +97,17 @@ object MainForm: TMainForm
       CaptionAlignment = taCenter
       OnClick = HelpButtonClick
     end
+    object TreeButton: TCWSButton
+      Left = 592
+      Top = 8
+      Width = 112
+      Height = 32
+      TabOrder = 5
+      TabStop = True
+      Caption = 'Tree options'
+      CaptionAlignment = taCenter
+      OnClick = TreeButtonClick
+    end
   end
   object Help: TCWSHelpContainer
     Left = 0
@@ -105,6 +116,10 @@ object MainForm: TMainForm
     Height = 672
     Align = alClient
     TabOrder = 1
+  end
+  object TreeMenu: TCWSPopupMenu
+    Left = 920
+    Top = 80
   end
   object HelpManager: TCWSHelpManager
     FormCaption = 'CWSHelp Fluent demo - F1 help'
