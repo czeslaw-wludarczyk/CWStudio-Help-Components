@@ -20,7 +20,7 @@ Są na stronie palety **CWS Help**. Na jednym formularzu można użyć kilku z n
 | `TCWSHelpContainer` | `CWS.Help.Vcl.Container` | `CWS.Help.Fmx.Container` |
 | `TCWSHelpViewer` | `CWS.Help.Vcl.Viewer` | `CWS.Help.Fmx.Viewer` |
 
-Typy zdarzeń są w `CWS.Help.Core.Viewer` i `CWS.Help.Core.Document`, a gotowe zestawy stylów `hspLight` i `hspDark` w `CWS.Help.Core.Style`. W jednym module nie należy używać naraz modułów VCL i FMX, bo nazwy klas są takie same.
+Typy zdarzeń są w `CWS.Help.Core.Viewer` i `CWS.Help.Core.Document`, gotowe zestawy stylów `hspLight` i `hspDark` w `CWS.Help.Core.Style`, a języki `hlgEnglish`, `hlgPolish` i `hlgSystem` w `CWS.Help.Core.Texts`. W jednym module nie należy używać naraz modułów VCL i FMX, bo nazwy klas są takie same.
 
 ## Instalacja {#install}
 

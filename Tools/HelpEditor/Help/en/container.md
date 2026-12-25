@@ -10,7 +10,7 @@ The container is the whole help in one control: a toolbar with history and path,
 | `ResourceName` | A zip file linked into the exe as a resource |
 | `ContentPath` | A folder or a zip file |
 
-When several are set, the first one in this order is used. Content that cannot be loaded gives a message in the control, not an exception. `Reload` loads it again.
+When several are set, the first one in this order is used. Content that is missing, damaged or without topics gives a message in the control, not an exception. `Reload` loads it again.
 
 ## Navigation in code {#navigation}
 
@@ -54,6 +54,31 @@ finally
   HelpContainer.TreeOptions.EndUpdate;
 end;
 ```
+
+## Language and texts {#texts}
+
+The tabs, buttons, prompts and messages are in English or Polish. `Texts` sets the language. It is the same in the container and in the manager, in VCL and in FMX, and can be changed at any time.
+
+| `Texts.Language` | Language |
+|---|---|
+| `hlgEnglish` | English, the default |
+| `hlgPolish` | Polish |
+| `hlgSystem` | Polish on a system in Polish, English on all others |
+
+```pascal
+// uses CWS.Help.Core.Texts
+HelpManager.Texts.Language := hlgPolish;
+HelpContainer.Texts.Language := hlgSystem;
+```
+
+Under `Texts` there is also a property for each text. An own text replaces the one of the language, an empty one brings it back:
+
+```pascal
+HelpContainer.Texts.Contents := 'Topics';
+HelpContainer.Texts.SearchAllTopics := 'Search the manual';
+```
+
+For another language, set all texts. In a text of a message, `%s` stands for the path or the topic. In `ResultCount`, `%d` is the number, and a vertical bar separates the form for one result from the form for several: `'%d result|%d results'`. A third form is possible for languages like Polish.
 
 ## Colours in FMX {#chrome}
 

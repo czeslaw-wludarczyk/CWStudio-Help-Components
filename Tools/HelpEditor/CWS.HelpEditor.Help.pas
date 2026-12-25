@@ -33,23 +33,16 @@ type
 implementation
 
 uses
-  Winapi.Windows, System.SysUtils, CWS.Help.Fmx.WinUI;
-
-/// <summary>Polish for a Polish Windows, else English.</summary>
-function WindowsLanguage: string;
-begin
-  if GetUserDefaultUILanguage and $3FF = LANG_POLISH then
-    Result := 'pl'
-  else
-    Result := 'en';
-end;
+  System.SysUtils, CWS.Help.Core.Texts, CWS.Help.Fmx.WinUI;
 
 constructor TCWSHelpEditorHelp.Create(AForm: TCommonCustomForm; const ALanguage: string);
+const
+  Names: array[hlgEnglish..hlgPolish] of string = ('en', 'pl');
 begin
   inherited Create;
   FLanguage := ALanguage;
   if FLanguage = '' then
-    FLanguage := WindowsLanguage;
+    FLanguage := Names[CWSHelpSystemLanguage];
   FManager := TCWSHelpManager.Create(AForm);
   FManager.HandleF1 := False;
   TCWSHelpWinUISkin.Attach(FManager);
@@ -63,6 +56,10 @@ end;
 
 procedure TCWSHelpEditorHelp.Show(const ATopicId: string);
 begin
+  if FLanguage = 'pl' then
+    FManager.Texts.Language := hlgPolish
+  else
+    FManager.Texts.Language := hlgEnglish;
   // another name loads the other project
   FManager.ResourceName := 'HELP_' + FLanguage.ToUpper;
   FManager.Active := True;

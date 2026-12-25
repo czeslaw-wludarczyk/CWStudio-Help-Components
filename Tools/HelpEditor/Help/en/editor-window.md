@@ -34,7 +34,7 @@ A command that cannot be used at the moment is grey. For example, **Move up** is
 
 **Help > English** and **Help > Polski** choose the language and open the help. When the help window is open already, it stays at the same topic. The choice is remembered. Until a language has been chosen, the help follows Windows: Polish on a Polish Windows, English otherwise.
 
-The help is inside the program file, so it is also there when only the exe is copied to another computer. The menus and messages of the editor are in English in both cases.
+The help is inside the program file, so it is also there when only the exe is copied to another computer. The help window follows this choice too. The menus and messages of the editor are in English in both cases.
 
 ## Light and dark {#theme}
 

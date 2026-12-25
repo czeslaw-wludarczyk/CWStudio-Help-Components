@@ -34,7 +34,7 @@ Polecenie, którego w danej chwili nie można użyć, jest wyszarzone. Na przyk�
 
 **Help > English** i **Help > Polski** wybierają język i otwierają pomoc. Jeżeli okno pomocy jest już otwarte, pozostaje na tym samym temacie. Wybór jest zapamiętywany. Dopóki język nie zostanie wybrany, pomoc dopasowuje się do Windows: w polskim systemie jest po polsku, w każdym innym po angielsku.
 
-Pomoc jest zawarta w pliku programu, więc jest dostępna także wtedy, gdy na inny komputer skopiuje się samo exe. Menu i komunikaty edytora są po angielsku niezależnie od tego wyboru.
+Pomoc jest zawarta w pliku programu, więc jest dostępna także wtedy, gdy na inny komputer skopiuje się samo exe. Okno pomocy też dopasowuje się do tego wyboru. Menu i komunikaty edytora są zawsze po angielsku.
 
 ## Jasny i ciemny wygląd {#theme}
 

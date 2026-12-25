@@ -11,10 +11,11 @@ Manager otwiera pomoc w osobnym oknie. Na formularzu nie jest widoczny i wystarc
 | `ContentPath` | Folder lub plik zip z pomocą |
 | `ResourceName` | Nazwa [zasobu w exe](topic:packaging#resource). Ma pierwszeństwo przed `ContentPath` |
 | `Active` | `True` wczytuje pomoc i podłącza F1 |
-| `FormCaption` | Tytuł okna. Pusty: tytuł projektu |
+| `FormCaption` | Tytuł okna. Pusty: tytuł projektu, a gdy i jego brakuje, słowo *Help* lub *Pomoc* |
 | `HomeTopic` | Pierwszy temat. Pusty: temat startowy projektu |
 | `StylePreset` | `hspLight` lub `hspDark` |
 | `TreeOptions` | [Opcje drzewa spisu treści](topic:container#tree-options) |
+| `Texts` | [Język i teksty](topic:container#texts) okna |
 | `FollowVclStyle` | Tylko VCL: kolory aktywnego stylu VCL zamiast `StylePreset` |
 | `HandleF1` | Tylko FMX: `False` pozostawia klawisz F1 aplikacji |
 
@@ -29,7 +30,7 @@ HelpManager.ShowHelpFor(ButtonHelp);     // to, co F1 otworzyłby dla tej kontro
 HelpManager.HideHelp;
 ```
 
-Metody `Show` zwracają `False`, gdy nic nie zostało pokazane, na przykład gdy temat nie istnieje albo `Active` ma wartość `False`.
+Metody `Show` zwracają `False`, gdy nie udało się pokazać tego, o co proszono, na przykład gdy temat nie istnieje albo `Active` ma wartość `False`.
 
 ## Okno pomocy {#window}
 
@@ -58,11 +59,14 @@ end;
 
 | Problem | Co się dzieje |
 |---|---|
-| Folder lub plik zip z `ContentPath` nie istnieje | Nie ma wyjątku. Okno pomocy otwiera się puste |
+| Folder lub plik zip z `ContentPath` nie istnieje | Nie ma wyjątku. Okno pomocy otwiera się ze stroną *Nie znaleziono treści pomocy* i ścieżką |
+| W folderze lub pliku zip nie ma tematów | Nie ma wyjątku. Okno pomocy otwiera się ze stroną *Brak tematów pomocy* |
 | Plik zip lub `help.json` jest uszkodzony | `Active := True` zgłasza wyjątek |
 | Zasób z `ResourceName` nie istnieje | `Active := True` zgłasza wyjątek |
 
-Aplikacja, która ma się uruchamiać także bez pomocy, sprawdza ścieżkę i przechwytuje wyjątek:
+`ShowHelp` zwraca przy takiej stronie `True`, a `ShowTopic`, `ShowContext` i `ShowSearch` zwracają `False`. Otwiera ją także F1. Po poprawieniu `ContentPath` następne wywołanie pokazuje pomoc.
+
+Aplikacja, która ma się uruchamiać także bez pomocy i wyłączać wtedy przycisk pomocy, sprawdza ścieżkę i przechwytuje wyjątek:
 
 ```pascal
 procedure TMainForm.LoadHelp(const APath: string);

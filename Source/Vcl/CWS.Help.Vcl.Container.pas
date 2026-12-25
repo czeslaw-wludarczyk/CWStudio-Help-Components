@@ -36,7 +36,7 @@ uses
   Winapi.Windows, Winapi.Messages,
   Vcl.Controls, Vcl.Forms, Vcl.Graphics, Vcl.ExtCtrls, Vcl.ComCtrls, Vcl.StdCtrls, Vcl.Buttons,
   CWS.Help.Core.Document, CWS.Help.Core.Layout, CWS.Help.Core.Project, CWS.Help.Core.Search,
-  CWS.Help.Core.Viewer, CWS.Help.Vcl.Skin, CWS.Help.Vcl.Chrome, CWS.Help.Vcl.Viewer;
+  CWS.Help.Core.Viewer, CWS.Help.Core.Texts, CWS.Help.Vcl.Skin, CWS.Help.Vcl.Chrome, CWS.Help.Vcl.Viewer;
 
 type
   /// <summary>Colours of the painted chrome (see ChromePalette).</summary>
@@ -88,6 +88,11 @@ type
     FNodes: TDictionary<TCWSHelpTopic, TTreeNode>;
     FHeadingNodes: TList<TTreeNode>;
     FAnchorRefs: TObjectList<TAnchorRef>;
+    FTexts: TCWSHelpTexts;
+    /// <summary>The page in place of a topic, to show it again in another language.</summary>
+    FPage: TCWSHelpPage;
+    FPageArgument: string;
+    FShowingPage: Boolean;
     FTreeOptions: TCWSHelpTreeOptions;
     FAppliedOptions: TCWSHelpTreeOptions;
     /// <summary>Topic of the tree: selected and with its headings below it. The current
@@ -117,6 +122,7 @@ type
     FOnAppLink: TCWSHelpAppLinkEvent;
     FOnResolveImage: TCWSHelpResolveImageEvent;
     FOnTopicChange: TCWSHelpTopicChangeEvent;
+    FOnTextsChange: TNotifyEvent;
     procedure BuildNavTabs;
     procedure SetProject(AValue: TCWSHelpProject);
     procedure SetContentPath(const AValue: string);
@@ -125,9 +131,12 @@ type
     procedure SetShowOutline(AValue: Boolean);
     procedure SetShowToolbar(AValue: Boolean);
     procedure SetTreeOptions(AValue: TCWSHelpTreeOptions);
+    procedure SetTexts(AValue: TCWSHelpTexts);
+    procedure TextsChange(Sender: TObject);
+    procedure ApplyTexts;
     function GetOutlineWidth: Integer;
     procedure SetOutlineWidth(AValue: Integer);
-    function MakeButton(AKind: TCWSHelpChromeButton; const AGlyph, AHint: string;
+    function MakeButton(AKind: TCWSHelpChromeButton; const AGlyph: string;
       AHandler: TNotifyEvent): TCWSHelpToolButton;
     procedure SetScrollBarsClass(AValue: TCWSHelpScrollBarsClass);
     procedure SetChromePainterClass(AValue: TCWSHelpChromePainterClass);
@@ -151,11 +160,13 @@ type
     procedure UpdateItemHeight;
     procedure UpdateButtons;
     procedure UpdateCount;
+    procedure UpdateResultInfo;
     procedure UpdateCrumbs;
     procedure ReleaseProject;
     procedure ActivateProject;
     procedure OpenHome;
-    procedure ShowMessagePage(const ATitle, AText: string);
+    procedure ShowPage(APage: TCWSHelpPage; const AArgument: string = '');
+    procedure ShowEmptyPage;
     procedure ProjectChanged(Sender: TObject);
     procedure RebuildTree;
     procedure AddTopicNodes(AParent: TTreeNode; ATopic: TCWSHelpTopic);
@@ -266,6 +277,8 @@ type
     /// <summary>The painter in use (nil without ChromePainterClass). Assign
     /// ChromePalette after changing its colours: that repaints the chrome.</summary>
     property ChromePainter: TCWSHelpChromePainter read GetChromePainter;
+    /// <summary>Fires after a change of Texts was applied (used by the help window).</summary>
+    property OnTextsChange: TNotifyEvent read FOnTextsChange write FOnTextsChange;
   published
     /// <summary>The inner viewer (configure style, zoom, render mode here).</summary>
     property Viewer: TCWSHelpViewer read FViewer;
@@ -284,6 +297,8 @@ type
     property OutlineWidth: Integer read GetOutlineWidth write SetOutlineWidth;
     /// <summary>What the contents tree shows and does.</summary>
     property TreeOptions: TCWSHelpTreeOptions read FTreeOptions write SetTreeOptions;
+    /// <summary>Language of the captions, prompts and messages, and own texts.</summary>
+    property Texts: TCWSHelpTexts read FTexts write SetTexts;
     property OnLinkClick: TCWSHelpLinkClickEvent read FOnLinkClick write FOnLinkClick;
     /// <summary>Fires before the container follows a link to a topic ("topic:id" or
     /// a relative link to a topic file); set AHandled to take over.</summary>
@@ -328,12 +343,33 @@ const
   IconFont = 'Segoe MDL2 Assets';
   CrumbSeparator = '  ' + #$203A + '  ';
   Ellipsis = #$2026;
+  // logical pixels at the right end of the toolbar, longer texts get more
+  FindWidth = 190;
+  CountWidth = 64;
   EmptyContainerHint = 'Set **ContentPath** to a folder or a `.zip` file with the help.' + sLineBreak +
     sLineBreak + '*This hint is shown in the designer only.*';
 
 function DpiPx(AControl: TControl; AValue: Integer): Integer;
 begin
   Result := MulDiv(AValue, AControl.CurrentPPI, 96);
+end;
+
+function TextWidth(AFont: TFont; const AText: string): Integer;
+var
+  LCanvas: TCanvas;
+  LDC: HDC;
+begin
+  LCanvas := TCanvas.Create;
+  LDC := GetDC(0);
+  try
+    LCanvas.Handle := LDC;
+    LCanvas.Font := AFont;
+    Result := LCanvas.TextWidth(AText);
+    LCanvas.Handle := 0;
+  finally
+    LCanvas.Free;
+    ReleaseDC(0, LDC);
+  end;
 end;
 
 { TCWSHelpContainer }
@@ -354,6 +390,8 @@ begin
   FNodes := TDictionary<TCWSHelpTopic, TTreeNode>.Create;
   FHeadingNodes := TList<TTreeNode>.Create;
   FAnchorRefs := TObjectList<TAnchorRef>.Create(True);
+  FTexts := TCWSHelpTexts.Create(Self);
+  FTexts.OnChange := TextsChange;
   FTreeOptions := TCWSHelpTreeOptions.Create(Self);
   FTreeOptions.OnChange := TreeOptionsChange;
   FAppliedOptions := TCWSHelpTreeOptions.Create;
@@ -369,14 +407,13 @@ begin
   FToolbar.Height := DpiPx(Self, 36);
   FToolbar.OnResize := LayoutToolbar;
 
-  FBackButton := MakeButton(hcbBack, GlyphBack, 'Back (Alt+Left)', BackClick);
-  FForwardButton := MakeButton(hcbForward, GlyphForward, 'Forward (Alt+Right)', ForwardClick);
-  FHomeButton := MakeButton(hcbHome, GlyphHome, 'Home', HomeClick);
-  FPrevTopicButton := MakeButton(hcbPrevious, GlyphPrevTopic, 'Previous topic',
-    PrevTopicClick);
-  FNextTopicButton := MakeButton(hcbNext, GlyphNextTopic, 'Next topic', NextTopicClick);
-  FNextButton := MakeButton(hcbFindNext, GlyphDown, 'Find next (F3)', NextClick);
-  FPrevButton := MakeButton(hcbFindPrevious, GlyphUp, 'Find previous (Shift+F3)', PrevClick);
+  FBackButton := MakeButton(hcbBack, GlyphBack, BackClick);
+  FForwardButton := MakeButton(hcbForward, GlyphForward, ForwardClick);
+  FHomeButton := MakeButton(hcbHome, GlyphHome, HomeClick);
+  FPrevTopicButton := MakeButton(hcbPrevious, GlyphPrevTopic, PrevTopicClick);
+  FNextTopicButton := MakeButton(hcbNext, GlyphNextTopic, NextTopicClick);
+  FNextButton := MakeButton(hcbFindNext, GlyphDown, NextClick);
+  FPrevButton := MakeButton(hcbFindPrevious, GlyphUp, PrevClick);
 
   FCrumbs := TLabel.Create(Self);
   FCrumbs.Name := 'Breadcrumbs';
@@ -390,7 +427,6 @@ begin
   FFindEdit.Name := 'FindEdit';
   FFindEdit.Text := '';
   FFindEdit.Parent := FToolbar;
-  FFindEdit.Prompt := 'Find in topic (Ctrl+F)';
   FFindEdit.OnChange := FindChange;
   FFindEdit.OnKeyDown := FindKeyDown;
   FFindEdit.OnKeyPress := FindKeyPress;
@@ -433,9 +469,8 @@ begin
   HookViewer;
 
   UpdateItemHeight;
-  LayoutToolbar(nil);
+  ApplyTexts;
   UpdateButtons;
-  UpdateCount;
 end;
 
 procedure TCWSHelpContainer.BuildNavTabs;
@@ -444,12 +479,10 @@ begin
   FTreeSheet := TCWSHelpTabSheet.Create(Self);
   FTreeSheet.Name := 'ContentsSheet';
   FTreeSheet.PageControl := FTabs;
-  FTreeSheet.Caption := 'Contents';
 
   FSearchSheet := TCWSHelpTabSheet.Create(Self);
   FSearchSheet.Name := 'SearchSheet';
   FSearchSheet.PageControl := FTabs;
-  FSearchSheet.Caption := 'Search';
 
   FTree := TCWSHelpTreeView.CreateFor(Self, FTreeOptions);
   FTree.Name := 'Tree';
@@ -480,7 +513,6 @@ begin
   FQueryEdit.Align := alClient;
   FQueryEdit.AlignWithMargins := True;
   FQueryEdit.Margins.SetBounds(2, 2, 2, 2);
-  FQueryEdit.Prompt := 'Search all topics';
   FQueryEdit.OnChange := QueryChange;
   FQueryEdit.OnKeyDown := QueryKeyDown;
   FQueryEdit.OnKeyPress := QueryKeyPress;
@@ -504,6 +536,7 @@ begin
   FResultList.OnClick := ResultsClick;
   FResultList.OnKeyDown := ResultsKeyDown;
   FResultList.OnPaintRow := PaintResult;
+  ApplyTexts;
   UpdateItemHeight;
   ApplyNavChrome;
 end;
@@ -545,10 +578,12 @@ begin
   FHeadingNodes.Free;
   FAnchorRefs.Free;
   FTreeOptions.OnChange := nil;
+  FTexts.OnChange := nil;
   inherited; // destroys the controls that use FChrome and FTreeOptions
   FChrome.Free;
   FAppliedOptions.Free;
   FTreeOptions.Free;
+  FTexts.Free;
 end;
 
 procedure TCWSHelpContainer.HookViewer;
@@ -561,7 +596,7 @@ begin
   FViewer.OnKeyDown := ViewerKeyDown;
 end;
 
-function TCWSHelpContainer.MakeButton(AKind: TCWSHelpChromeButton; const AGlyph, AHint: string;
+function TCWSHelpContainer.MakeButton(AKind: TCWSHelpChromeButton; const AGlyph: string;
   AHandler: TNotifyEvent): TCWSHelpToolButton;
 begin
   Result := TCWSHelpToolButton.Create(Self);
@@ -571,7 +606,6 @@ begin
   Result.Caption := AGlyph;
   Result.Font.Name := IconFont;
   Result.Font.Size := 11;
-  Result.Hint := AHint;
   Result.ShowHint := True;
   Result.OnClick := AHandler;
 end;
@@ -580,7 +614,7 @@ procedure TCWSHelpContainer.Loaded;
 begin
   inherited Loaded;
   HookViewer;
-  LayoutToolbar(nil);
+  ApplyTexts;
   UpdateItemHeight;
   Reload;
 end;
@@ -637,9 +671,11 @@ end;
 
 { Layout }
 
+/// <summary>The match count and the find edit are as wide as their texts need, the edit
+/// only as far as there is room.</summary>
 procedure TCWSHelpContainer.LayoutToolbar(Sender: TObject);
 var
-  LGap, LButton, LHeight, LLeft, LRight, LEditHeight, LEditWidth, LCrumbRight: Integer;
+  LGap, LButton, LHeight, LLeft, LRight, LCount, LEditHeight, LEditWidth, LCrumbRight: Integer;
 begin
   if (FToolbar = nil) or (FCountLabel = nil) then
     Exit;
@@ -664,14 +700,17 @@ begin
   Inc(LLeft, LButton + LGap);
 
   LRight := FToolbar.Width - LGap;
-  FCountLabel.SetBounds(LRight - DpiPx(Self, 64), 0, DpiPx(Self, 64), LHeight);
+  LCount := Max(DpiPx(Self, CountWidth), TextWidth(FCountLabel.Font, FTexts.NoMatches));
+  FCountLabel.SetBounds(LRight - LCount, 0, LCount, LHeight);
   FCountLabel.Alignment := taRightJustify;
   LRight := FCountLabel.Left - LGap;
   FNextButton.SetBounds(LRight - LButton, (LHeight - LButton) div 2, LButton, LButton);
   FPrevButton.SetBounds(FNextButton.Left - LButton, (LHeight - LButton) div 2, LButton, LButton);
   LRight := FPrevButton.Left - LGap;
   LEditHeight := FFindEdit.Height;
-  LEditWidth := Min(DpiPx(Self, 190), Max(DpiPx(Self, 80), (LRight - LLeft) div 2));
+  LEditWidth := Max(DpiPx(Self, FindWidth), TextWidth(FFindEdit.Font, FFindEdit.Prompt) +
+    DpiPx(Self, 16));
+  LEditWidth := Min(LEditWidth, Max(DpiPx(Self, 80), (LRight - LLeft) div 2));
   FFindEdit.SetBounds(LRight - LEditWidth, (LHeight - LEditHeight) div 2, LEditWidth, LEditHeight);
   LCrumbRight := FFindEdit.Left - LGap;
   FCrumbs.SetBounds(LLeft, 0, Max(0, LCrumbRight - LLeft), LHeight);
@@ -703,8 +742,10 @@ begin
   FNextButton.SetBounds(LRight - LButton, LTop, LButton, LHeight);
   FPrevButton.SetBounds(FNextButton.Left - LButton, LTop, LButton, LHeight);
   LRight := FPrevButton.Left - LPad div 2;
-  LCount := FChrome.Px(64);
-  LWidth := Min(FChrome.Px(190), Max(FChrome.Px(100), (LRight - LLeft - LCount) div 2));
+  LCount := Max(FChrome.Px(CountWidth), TextWidth(FCountLabel.Font, FTexts.NoMatches));
+  LWidth := Max(FChrome.Px(FindWidth), TextWidth(FFindEdit.Font, FFindEdit.Prompt) +
+    FChrome.Px(FChrome.Metrics.EditPaddingLeft + FChrome.Metrics.EditPaddingRight + 6));
+  LWidth := Min(LWidth, Max(FChrome.Px(100), (LRight - LLeft - LCount) div 2));
   if FFindFrame <> nil then
     FFindFrame.SetBounds(LRight - LWidth, LTop, LWidth, LHeight);
   FCountLabel.Alignment := taRightJustify;
@@ -790,8 +831,8 @@ begin
   FToolbarLine.Color := FChrome.Palette.Border;
   FToolbar.Height := FChrome.Px(FChrome.Metrics.ControlHeight) +
     2 * FChrome.Px(FChrome.Metrics.ToolbarPadding) + FToolbarLine.Height;
+  FFindFrame.ApplyChrome; // its font first
   LayoutToolbar(nil);
-  FFindFrame.ApplyChrome;
 
   FNavPanel.StyleElements := [];
   FNavPanel.ParentBackground := False;
@@ -990,7 +1031,7 @@ begin
   if FFindEdit.Text = '' then
     FCountLabel.Caption := ''
   else if FViewer.MatchCount = 0 then
-    FCountLabel.Caption := 'No match'
+    FCountLabel.Caption := FTexts.NoMatches
   else
     FCountLabel.Caption := Format('%d / %d', [FViewer.CurrentMatch + 1, FViewer.MatchCount]);
   FPrevButton.Enabled := FViewer.MatchCount > 0;
@@ -1034,6 +1075,47 @@ end;
 procedure TCWSHelpContainer.SetTreeOptions(AValue: TCWSHelpTreeOptions);
 begin
   FTreeOptions.Assign(AValue);
+end;
+
+procedure TCWSHelpContainer.SetTexts(AValue: TCWSHelpTexts);
+begin
+  FTexts.Assign(AValue);
+end;
+
+procedure TCWSHelpContainer.TextsChange(Sender: TObject);
+begin
+  if FDestroying or (csLoading in ComponentState) then
+    Exit; // Loaded applies them
+  ApplyTexts;
+  if FPage <> hpgNone then
+    ShowPage(FPage, FPageArgument);
+  if Assigned(FOnTextsChange) then
+    FOnTextsChange(Self);
+end;
+
+/// <summary>All texts except those of a page in the viewer.</summary>
+procedure TCWSHelpContainer.ApplyTexts;
+begin
+  FBackButton.Hint := FTexts.BackHint;
+  FForwardButton.Hint := FTexts.ForwardHint;
+  FHomeButton.Hint := FTexts.Home;
+  FPrevTopicButton.Hint := FTexts.PreviousTopic;
+  FNextTopicButton.Hint := FTexts.NextTopic;
+  FNextButton.Hint := FTexts.FindNext + ' (F3)';
+  FPrevButton.Hint := FTexts.FindPrevious + ' (Shift+F3)';
+  FFindEdit.Prompt := FTexts.FindInTopic + ' (Ctrl+F)';
+  if FNavBuilt then
+  begin
+    FTreeSheet.Caption := FTexts.Contents;
+    FSearchSheet.Caption := FTexts.Search;
+    if FTabBar <> nil then
+      FTabBar.Invalidate;
+    FQueryEdit.Prompt := FTexts.SearchAllTopics;
+    if FResultInfo.Caption <> '' then
+      UpdateResultInfo;
+  end;
+  UpdateCount;
+  LayoutToolbar(nil);
 end;
 
 procedure TCWSHelpContainer.SetShowToolbar(AValue: Boolean);
@@ -1123,7 +1205,10 @@ begin
   FreeAndNil(FSearchIndex);
   FResults := nil;
   if FResultList <> nil then
+  begin
     FResultList.Count := 0;
+    FResultInfo.Caption := '';
+  end;
   FNodes.Clear;
   FHeadingNodes.Clear;
   FAnchorRefs.Clear;
@@ -1155,9 +1240,30 @@ begin
     FSearchIndex := TCWSHelpSearchIndex.Create(FActive);
 end;
 
-procedure TCWSHelpContainer.ShowMessagePage(const ATitle, AText: string);
+/// <summary>A page about missing content; AArgument see TCWSHelpTexts.GetPage.</summary>
+procedure TCWSHelpContainer.ShowPage(APage: TCWSHelpPage; const AArgument: string);
+var
+  LTitle, LText: string;
 begin
-  FViewer.ShowMessagePage(ATitle, AText);
+  FPage := APage;
+  FPageArgument := AArgument;
+  FTexts.GetPage(APage, AArgument, LTitle, LText);
+  FShowingPage := True;
+  try
+    FViewer.ShowMessagePage(LTitle, LText);
+  finally
+    FShowingPage := False;
+  end;
+end;
+
+/// <summary>The project has no topic that could be opened.</summary>
+procedure TCWSHelpContainer.ShowEmptyPage;
+var
+  LPage: TCWSHelpPage;
+  LPath: string;
+begin
+  LPage := CWSHelpEmptyPage(FActive, LPath);
+  ShowPage(LPage, LPath);
 end;
 
 procedure TCWSHelpContainer.Reload;
@@ -1178,8 +1284,7 @@ begin
   try
     LPath := CWSHelpResolvePath(FContentPath, LDesigning);
     if (FResourceName <> '') and LDesigning then
-      ShowMessagePage('Help from a resource', 'The content is in the resource `' + FResourceName +
-        '`, which is linked into the application. It is shown at run time only.')
+      ShowPage(hpgResource, FResourceName)
     else if FResourceName <> '' then
     begin
       LSource := TCWSHelpResourceSource.Create(FResourceName);
@@ -1189,12 +1294,12 @@ begin
     else if (LPath <> '') and (TDirectory.Exists(LPath) or TFile.Exists(LPath)) then
       FOwnedProject := TCWSHelpProject.CreateFromPath(LPath, LDesigning)
     else if LPath <> '' then
-      ShowMessagePage('Help content not found', 'The path `' + LPath + '` does not exist.');
+      ShowPage(hpgNotFound, LPath);
   except
     on E: Exception do
     begin
       FreeAndNil(FOwnedProject);
-      ShowMessagePage('Help content cannot be loaded', E.Message);
+      ShowPage(hpgLoadError, E.Message);
     end;
   end;
   if FOwnedProject <> nil then
@@ -1202,6 +1307,7 @@ begin
   ActivateProject;
   RebuildTree;
   UpdateButtons;
+  UpdateCrumbs;
   OpenHome;
 end;
 
@@ -1212,11 +1318,11 @@ begin
     Exit;
   try
     GoHome;
-    if (FCurrent = nil) and (csDesigning in ComponentState) then
-      ShowMessagePage('No help topics', 'The content has neither a `help.json` with topics nor `*.md` files.');
+    if FCurrent = nil then
+      ShowEmptyPage;
   except
     on E: EStreamError do
-      ShowMessagePage('Help content cannot be loaded', E.Message);
+      ShowPage(hpgLoadError, E.Message);
   end;
 end;
 
@@ -1234,6 +1340,8 @@ begin
   QueryChange(nil);
   RebuildTree;
   GoHome;
+  if FCurrent = nil then
+    ShowEmptyPage;
 end;
 
 procedure TCWSHelpContainer.ProjectChanged(Sender: TObject);
@@ -1538,8 +1646,7 @@ begin
     Result := FViewer.ShowTopic(FActive, LTopic, AAnchor);
   if not Result then
   begin
-    ShowMessagePage('Topic not found', 'The topic `' + ATopic.Id +
-      '` has no readable content.');
+    ShowPage(hpgTopicEmpty, ATopic.Id);
     LTopic := ATopic;
   end;
   FCurrent := LTopic;
@@ -1598,7 +1705,7 @@ begin
   Result := False;
   if FActive = nil then
   begin
-    ShowMessagePage('No help content', 'No help project is loaded.');
+    ShowPage(hpgNoContent);
     Exit;
   end;
   if FActive.ResolveTopicRef(ATopic, LTopic, LAnchor) then
@@ -1608,7 +1715,7 @@ begin
     Result := GoTopic(LTopic, LAnchor);
   end
   else
-    ShowMessagePage('Topic not found', 'The topic `' + ATopic + '` does not exist.');
+    ShowPage(hpgTopicNotFound, ATopic);
 end;
 
 function TCWSHelpContainer.GoHome: Boolean;
@@ -1797,6 +1904,8 @@ end;
 
 procedure TCWSHelpContainer.ViewerDocumentChange(Sender: TObject);
 begin
+  if not FShowingPage then
+    FPage := hpgNone;
   UpdateCount;
 end;
 
@@ -1927,6 +2036,15 @@ begin
   Result := Length(FResults);
 end;
 
+/// <summary>The line above the results of a query.</summary>
+procedure TCWSHelpContainer.UpdateResultInfo;
+begin
+  if Length(FResults) = 0 then
+    FResultInfo.Caption := FTexts.NoResults
+  else
+    FResultInfo.Caption := FTexts.ResultCountText(Length(FResults));
+end;
+
 procedure TCWSHelpContainer.QueryChange(Sender: TObject);
 var
   LQuery: string;
@@ -1941,10 +2059,8 @@ begin
   FResultList.Invalidate;
   if Trim(LQuery) = '' then
     FResultInfo.Caption := ''
-  else if Length(FResults) = 0 then
-    FResultInfo.Caption := 'No results'
   else
-    FResultInfo.Caption := Format('%d result(s)', [Length(FResults)]);
+    UpdateResultInfo;
 end;
 
 procedure TCWSHelpContainer.QueryKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);

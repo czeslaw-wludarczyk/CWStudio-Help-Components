@@ -17,6 +17,7 @@ uses
   CWS.Help.Core.Project in '..\..\Source\Core\CWS.Help.Core.Project.pas',
   CWS.Help.Core.Search in '..\..\Source\Core\CWS.Help.Core.Search.pas',
   CWS.Help.Core.HelpSystem in '..\..\Source\Core\CWS.Help.Core.HelpSystem.pas',
+  CWS.Help.Core.Texts in '..\..\Source\Core\CWS.Help.Core.Texts.pas',
   CWS.Help.Vcl.Canvas in '..\..\Source\Vcl\CWS.Help.Vcl.Canvas.pas',
   CWS.Help.Vcl.Skin in '..\..\Source\Vcl\CWS.Help.Vcl.Skin.pas',
   CWS.Help.Vcl.Chrome in '..\..\Source\Vcl\CWS.Help.Vcl.Chrome.pas',

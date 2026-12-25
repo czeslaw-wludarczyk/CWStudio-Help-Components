@@ -22,7 +22,7 @@ uses
   Winapi.Windows, Winapi.Messages,
   Vcl.Controls, Vcl.Forms,
   CWS.Help.Core.Style, CWS.Help.Core.Project, CWS.Help.Core.HelpSystem, CWS.Help.Core.Viewer,
-  CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Container;
+  CWS.Help.Core.Texts, CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Container;
 
 type
   TCWSHelpForm = class;
@@ -37,6 +37,8 @@ type
     FHasBounds: Boolean;
   private
     FContainer: TCWSHelpContainer;
+    FDefaultCaption: string;
+    procedure ContainerTextsChange(Sender: TObject);
     procedure RememberBounds;
   protected
     procedure DoClose(var Action: TCloseAction); override;
@@ -70,6 +72,7 @@ type
     FFormCaption: string;
     FHomeTopic: string;
     FTreeOptions: TCWSHelpTreeOptions;
+    FTexts: TCWSHelpTexts;
     FStylePreset: TCWSHelpStylePreset;
     FFollowVclStyle: Boolean;
     FOnApplyStyle: TCWSHelpFormEvent;
@@ -85,6 +88,8 @@ type
     procedure SetHomeTopic(const AValue: string);
     procedure SetTreeOptions(AValue: TCWSHelpTreeOptions);
     procedure TreeOptionsChange(Sender: TObject);
+    procedure SetTexts(AValue: TCWSHelpTexts);
+    procedure TextsChange(Sender: TObject);
     procedure SetStylePreset(AValue: TCWSHelpStylePreset);
     procedure SetFollowVclStyle(AValue: Boolean);
     procedure SetFormClass(AValue: TCWSHelpFormClass);
@@ -98,6 +103,7 @@ type
     procedure ApplyCaption(AForm: TCWSHelpForm);
     procedure ApplyStyle(AForm: TCWSHelpForm);
     function PrepareForm: TCWSHelpForm;
+    function ShowNoTopics: Boolean;
     procedure DisplayTopic(ATopic: TCWSHelpTopic; const AAnchor: string);
     procedure DisplayContents;
   protected
@@ -105,7 +111,9 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    /// <summary>Shows the help window at the home topic (or keeps the current topic).</summary>
+    /// <summary>Shows the help window at the home topic (or keeps the current topic).
+    /// Content without topics (a missing folder, for example) gives a page that says so,
+    /// with True here and with False from the other ShowXxx methods.</summary>
     function ShowHelp: Boolean;
     /// <summary>Shows a topic: "id", "id#anchor", "topic:id#anchor" or a keyword.</summary>
     function ShowTopic(const ARef: string): Boolean;
@@ -135,18 +143,21 @@ type
     property ContentPath: string read FContentPath write SetContentPath;
     /// <summary>RCDATA resource name of a zip archive (takes precedence over ContentPath).</summary>
     property ResourceName: string read FResourceName write SetResourceName;
-    /// <summary>Caption of the help window; '' = title of the project.</summary>
+    /// <summary>Caption of the help window; '' = title of the project, or
+    /// Texts.WindowCaption when it has none.</summary>
     property FormCaption: string read FFormCaption write SetFormCaption;
     /// <summary>Topic id shown by ShowHelp; '' = home topic of the project.</summary>
     property HomeTopic: string read FHomeTopic write SetHomeTopic;
     /// <summary>Contents tree of the help window.</summary>
     property TreeOptions: TCWSHelpTreeOptions read FTreeOptions write SetTreeOptions;
+    /// <summary>Language of the help window, and own texts.</summary>
+    property Texts: TCWSHelpTexts read FTexts write SetTexts;
     /// <summary>Look of the help window (style sheet preset of the viewer).</summary>
     property StylePreset: TCWSHelpStylePreset read FStylePreset write SetStylePreset default hspLight;
     /// <summary>The viewer follows the active VCL style; overrides StylePreset.</summary>
     property FollowVclStyle: Boolean read FFollowVclStyle write SetFollowVclStyle default False;
     /// <summary>Loads the project and registers it with the help system. Can be
-    /// True without any content; the ShowXxx methods return False then.</summary>
+    /// True without any content set; the ShowXxx methods return False then.</summary>
     property Active: Boolean read FActive write SetActive default False;
   end;
 
@@ -161,7 +172,6 @@ uses
 constructor TCWSHelpForm.Create(AOwner: TComponent);
 begin
   CreateNew(AOwner);
-  Caption := 'Help';
   BorderStyle := bsSizeable;
   KeyPreview := True;
   Position := poDesigned;
@@ -176,6 +186,20 @@ begin
   FContainer.Name := 'HelpContainer';
   FContainer.Parent := Self;
   FContainer.Align := alClient;
+  FContainer.OnTextsChange := ContainerTextsChange;
+  FDefaultCaption := FContainer.Texts.WindowCaption;
+  Caption := FDefaultCaption;
+end;
+
+/// <summary>A caption the application has set stays.</summary>
+procedure TCWSHelpForm.ContainerTextsChange(Sender: TObject);
+var
+  LCaption: string;
+begin
+  LCaption := FContainer.Texts.WindowCaption;
+  if Caption = FDefaultCaption then
+    Caption := LCaption;
+  FDefaultCaption := LCaption;
 end;
 
 destructor TCWSHelpForm.Destroy;
@@ -255,6 +279,8 @@ begin
   FFormClass := TCWSHelpForm;
   FTreeOptions := TCWSHelpTreeOptions.Create(Self);
   FTreeOptions.OnChange := TreeOptionsChange;
+  FTexts := TCWSHelpTexts.Create(Self);
+  FTexts.OnChange := TextsChange;
 end;
 
 destructor TCWSHelpManager.Destroy;
@@ -262,6 +288,7 @@ begin
   Deactivate;
   ReleaseOwnedProject;
   FTreeOptions.Free;
+  FTexts.Free;
   inherited;
 end;
 
@@ -339,6 +366,19 @@ begin
   if FActive and TCWSHelpForm.HasInstance and
     ([csDesigning, csDestroying] * ComponentState = []) then
     TCWSHelpForm.Instance.Container.TreeOptions := FTreeOptions;
+end;
+
+procedure TCWSHelpManager.SetTexts(AValue: TCWSHelpTexts);
+begin
+  FTexts.Assign(AValue);
+end;
+
+procedure TCWSHelpManager.TextsChange(Sender: TObject);
+begin
+  if not FActive or ([csDesigning, csDestroying] * ComponentState <> []) or not ShowsProject then
+    Exit;
+  TCWSHelpForm.Instance.Container.Texts := FTexts;
+  ApplyCaption(TCWSHelpForm.Instance);
 end;
 
 procedure TCWSHelpManager.SetHomeTopic(const AValue: string);
@@ -482,6 +522,11 @@ begin
     begin
       LSelf.HideHelp;
     end;
+  LViewer.OnShowNoTopics :=
+    procedure
+    begin
+      LSelf.ShowHelp;
+    end;
   FActiveManager := Self;
 end;
 
@@ -507,8 +552,10 @@ procedure TCWSHelpManager.ApplyCaption(AForm: TCWSHelpForm);
 begin
   if FFormCaption <> '' then
     AForm.Caption := FFormCaption
-  else if GetProject <> nil then
-    AForm.Caption := GetProject.Title;
+  else if (GetProject <> nil) and (GetProject.Title <> '') then
+    AForm.Caption := GetProject.Title
+  else
+    AForm.Caption := FTexts.WindowCaption;
 end;
 
 procedure TCWSHelpManager.ApplyStyle(AForm: TCWSHelpForm);
@@ -526,12 +573,22 @@ begin
   if (GetProject = nil) or not FActive then
     Exit;
   Result := TCWSHelpForm.InstanceOf(FFormClass);
-  ApplyCaption(Result);
   Result.Container.TreeOptions := FTreeOptions;
+  Result.Container.Texts := FTexts;
+  ApplyCaption(Result);
   ApplyStyle(Result);
   Result.Container.HomeTopic := FHomeTopic;
   if Result.Container.Project <> GetProject then
     Result.Container.Project := GetProject;
+end;
+
+/// <summary>Content without any topic: shows the page of the container about it, for
+/// every request. False when there are topics or no content is set at all.</summary>
+function TCWSHelpManager.ShowNoTopics: Boolean;
+begin
+  Result := FActive and (GetProject <> nil) and (GetProject.Home = nil);
+  if Result then
+    ShowHelp;
 end;
 
 procedure TCWSHelpManager.DisplayTopic(ATopic: TCWSHelpTopic; const AAnchor: string);
@@ -579,7 +636,7 @@ var
   LAnchor: string;
 begin
   Result := False;
-  if (GetProject = nil) or not FActive then
+  if (GetProject = nil) or not FActive or ShowNoTopics then
     Exit;
   if not GetProject.ResolveTopicRef(ARef, LTopic, LAnchor) then
   begin
@@ -598,7 +655,7 @@ var
   LTopic: TCWSHelpTopic;
 begin
   Result := False;
-  if (GetProject = nil) or not FActive then
+  if (GetProject = nil) or not FActive or ShowNoTopics then
     Exit;
   LTopic := GetProject.FindByContext(AContext);
   Result := LTopic <> nil;
@@ -610,6 +667,8 @@ function TCWSHelpManager.ShowSearch(const AText: string): Boolean;
 var
   LForm: TCWSHelpForm;
 begin
+  if ShowNoTopics then
+    Exit(False);
   LForm := PrepareForm;
   Result := LForm <> nil;
   if Result then

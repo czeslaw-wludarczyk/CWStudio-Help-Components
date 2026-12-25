@@ -27,7 +27,7 @@ uses
   System.Generics.Collections, System.HelpIntfs,
   FMX.Types, FMX.Controls, FMX.Forms,
   CWS.Help.Core.Style, CWS.Help.Core.Content, CWS.Help.Core.Project, CWS.Help.Core.HelpSystem,
-  CWS.Help.Core.Viewer, CWS.Help.Fmx.Container;
+  CWS.Help.Core.Viewer, CWS.Help.Core.Texts, CWS.Help.Fmx.Container;
 
 type
   TCWSHelpForm = class;
@@ -38,6 +38,8 @@ type
   TCWSHelpForm = class(TForm)
   private
     FContainer: TCWSHelpContainer;
+    FDefaultCaption: string;
+    procedure ContainerTextsChange(Sender: TObject);
     procedure FormClose(Sender: TObject; var Action: TCloseAction);
     procedure FormKeyDown(Sender: TObject; var Key: Word; var KeyChar: WideChar;
       Shift: TShiftState);
@@ -72,6 +74,7 @@ type
     FFormCaption: string;
     FHomeTopic: string;
     FTreeOptions: TCWSHelpTreeOptions;
+    FTexts: TCWSHelpTexts;
     FStylePreset: TCWSHelpStylePreset;
     FOnApplyStyle: TCWSHelpFormEvent;
     FFormClass: TCWSHelpFormClass;
@@ -92,6 +95,8 @@ type
     procedure SetHomeTopic(const AValue: string);
     procedure SetTreeOptions(AValue: TCWSHelpTreeOptions);
     procedure TreeOptionsChange(Sender: TObject);
+    procedure SetTexts(AValue: TCWSHelpTexts);
+    procedure TextsChange(Sender: TObject);
     procedure SetStylePreset(const AValue: TCWSHelpStylePreset);
     procedure SetFormClass(const AValue: TCWSHelpFormClass);
     function ShowsProject: Boolean;
@@ -104,6 +109,7 @@ type
     procedure ApplyCaption(AForm: TCWSHelpForm);
     procedure ApplyStyle(AForm: TCWSHelpForm);
     function PrepareForm: TCWSHelpForm;
+    function ShowNoTopics: Boolean;
     procedure DisplayTopic(ATopic: TCWSHelpTopic; const AAnchor: string);
     procedure DisplayContents;
     function HookIndex(AForm: TCommonCustomForm): Integer;
@@ -121,7 +127,9 @@ type
     procedure HookForm(AForm: TCommonCustomForm);
     /// <summary>Restores the previous OnKeyDown of AForm.</summary>
     procedure UnhookForm(AForm: TCommonCustomForm);
-    /// <summary>Shows the help window at the home topic (or keeps the current topic).</summary>
+    /// <summary>Shows the help window at the home topic (or keeps the current topic).
+    /// Content without topics (a missing folder, for example) gives a page that says so,
+    /// with True here and with False from the other ShowXxx methods.</summary>
     function ShowHelp: Boolean;
     /// <summary>Shows a topic: "id", "id#anchor", "topic:id#anchor" or a keyword.</summary>
     function ShowTopic(const ARef: string): Boolean;
@@ -151,17 +159,20 @@ type
     property ContentPath: string read FContentPath write SetContentPath;
     /// <summary>RCDATA resource name of a zip archive (takes precedence over ContentPath).</summary>
     property ResourceName: string read FResourceName write SetResourceName;
-    /// <summary>Caption of the help window; '' = title of the project.</summary>
+    /// <summary>Caption of the help window; '' = title of the project, or
+    /// Texts.WindowCaption when it has none.</summary>
     property FormCaption: string read FFormCaption write SetFormCaption;
     /// <summary>Topic id shown by ShowHelp; '' = home topic of the project.</summary>
     property HomeTopic: string read FHomeTopic write SetHomeTopic;
     /// <summary>Contents tree of the help window.</summary>
     property TreeOptions: TCWSHelpTreeOptions read FTreeOptions write SetTreeOptions;
+    /// <summary>Language of the help window, and own texts.</summary>
+    property Texts: TCWSHelpTexts read FTexts write SetTexts;
     /// <summary>Look of the help window (viewer style sheet preset; the
     /// window chrome follows it).</summary>
     property StylePreset: TCWSHelpStylePreset read FStylePreset write SetStylePreset default hspLight;
     /// <summary>Loads the project, registers it with the help system and hooks F1
-    /// (runtime only). Can be True without any content; the ShowXxx methods
+    /// (runtime only). Can be True without any content set; the ShowXxx methods
     /// return False then.</summary>
     property Active: Boolean read FActive write SetActive default False;
     /// <summary>Open the help window on F1.</summary>
@@ -191,7 +202,6 @@ end;
 constructor TCWSHelpForm.CreateNew(AOwner: TComponent; Dummy: NativeInt);
 begin
   inherited CreateNew(AOwner, Dummy);
-  Caption := 'Help';
   Position := TFormPosition.ScreenCenter;
   ClientWidth := 900;
   ClientHeight := 640;
@@ -200,6 +210,20 @@ begin
   FContainer := TCWSHelpContainer.Create(Self);
   FContainer.Parent := Self;
   FContainer.Align := TAlignLayout.Client;
+  FContainer.OnTextsChange := ContainerTextsChange;
+  FDefaultCaption := FContainer.Texts.WindowCaption;
+  Caption := FDefaultCaption;
+end;
+
+/// <summary>A caption the application has set stays.</summary>
+procedure TCWSHelpForm.ContainerTextsChange(Sender: TObject);
+var
+  LCaption: string;
+begin
+  LCaption := FContainer.Texts.WindowCaption;
+  if Caption = FDefaultCaption then
+    Caption := LCaption;
+  FDefaultCaption := LCaption;
 end;
 
 class function TCWSHelpForm.Instance: TCWSHelpForm;
@@ -269,6 +293,8 @@ begin
   FFormClass := TCWSHelpForm;
   FTreeOptions := TCWSHelpTreeOptions.Create(Self);
   FTreeOptions.OnChange := TreeOptionsChange;
+  FTexts := TCWSHelpTexts.Create(Self);
+  FTexts.OnChange := TextsChange;
   FStylePreset := hspLight;
 end;
 
@@ -284,6 +310,7 @@ begin
     TCWSHelpForm.ReleaseInstance;
   FreeAndNil(FHooks);
   FTreeOptions.Free;
+  FTexts.Free;
   inherited;
 end;
 
@@ -376,6 +403,19 @@ begin
   if FActive and TCWSHelpForm.HasInstance and
     ([csDesigning, csDestroying] * ComponentState = []) then
     TCWSHelpForm.Instance.Container.TreeOptions := FTreeOptions;
+end;
+
+procedure TCWSHelpManager.SetTexts(AValue: TCWSHelpTexts);
+begin
+  FTexts.Assign(AValue);
+end;
+
+procedure TCWSHelpManager.TextsChange(Sender: TObject);
+begin
+  if not FActive or ([csDesigning, csDestroying] * ComponentState <> []) or not ShowsProject then
+    Exit;
+  TCWSHelpForm.Instance.Container.Texts := FTexts;
+  ApplyCaption(TCWSHelpForm.Instance);
 end;
 
 procedure TCWSHelpManager.SetHomeTopic(const AValue: string);
@@ -506,6 +546,11 @@ begin
       procedure
       begin
         HideHelp;
+      end;
+    LViewer.OnShowNoTopics :=
+      procedure
+      begin
+        ShowHelp;
       end;
     if not FSubscribed then
     begin
@@ -686,8 +731,10 @@ procedure TCWSHelpManager.ApplyCaption(AForm: TCWSHelpForm);
 begin
   if FFormCaption <> '' then
     AForm.Caption := FFormCaption
-  else if GetProject <> nil then
-    AForm.Caption := GetProject.Title;
+  else if (GetProject <> nil) and (GetProject.Title <> '') then
+    AForm.Caption := GetProject.Title
+  else
+    AForm.Caption := FTexts.WindowCaption;
 end;
 
 procedure TCWSHelpManager.ApplyStyle(AForm: TCWSHelpForm);
@@ -707,14 +754,24 @@ begin
   LFresh := not TCWSHelpForm.HasInstance or
     (TCWSHelpForm.Instance.ClassType <> FFormClass);
   Result := TCWSHelpForm.InstanceOf(FFormClass);
-  ApplyCaption(Result);
   Result.Container.HomeTopic := FHomeTopic;
   if LFresh or (Result.Container.Project <> GetProject) then
   begin
     Result.Container.TreeOptions := FTreeOptions;
+    Result.Container.Texts := FTexts;
     ApplyStyle(Result);
     Result.Container.Project := GetProject;
   end;
+  ApplyCaption(Result);
+end;
+
+/// <summary>Content without any topic: shows the page of the container about it, for
+/// every request. False when there are topics or no content is set at all.</summary>
+function TCWSHelpManager.ShowNoTopics: Boolean;
+begin
+  Result := FActive and (GetProject <> nil) and (GetProject.Home = nil);
+  if Result then
+    ShowHelp;
 end;
 
 procedure TCWSHelpManager.DisplayTopic(ATopic: TCWSHelpTopic; const AAnchor: string);
@@ -762,7 +819,7 @@ var
   LAnchor: string;
 begin
   Result := False;
-  if (GetProject = nil) or not FActive then
+  if (GetProject = nil) or not FActive or ShowNoTopics then
     Exit;
   if not GetProject.ResolveTopicRef(ARef, LTopic, LAnchor) then
   begin
@@ -781,7 +838,7 @@ var
   LTopic: TCWSHelpTopic;
 begin
   Result := False;
-  if (GetProject = nil) or not FActive then
+  if (GetProject = nil) or not FActive or ShowNoTopics then
     Exit;
   LTopic := GetProject.FindByContext(AContext);
   Result := LTopic <> nil;
@@ -793,6 +850,8 @@ function TCWSHelpManager.ShowSearch(const AText: string): Boolean;
 var
   LForm: TCWSHelpForm;
 begin
+  if ShowNoTopics then
+    Exit(False);
   LForm := PrepareForm;
   Result := LForm <> nil;
   if Result then

@@ -11,10 +11,11 @@ The manager opens the help in a window of its own. It is not visible on the form
 | `ContentPath` | A folder or a zip file with the help |
 | `ResourceName` | The name of a [resource in the exe](topic:packaging#resource). It wins over `ContentPath` |
 | `Active` | `True` loads the help and connects F1 |
-| `FormCaption` | Caption of the window. Empty: the title of the project |
+| `FormCaption` | Caption of the window. Empty: the title of the project, and without one the word *Help* or *Pomoc* |
 | `HomeTopic` | The first topic. Empty: the home topic of the project |
 | `StylePreset` | `hspLight` or `hspDark` |
 | `TreeOptions` | [Options of the contents tree](topic:container#tree-options) |
+| `Texts` | [Language and texts](topic:container#texts) of the window |
 | `FollowVclStyle` | Only VCL: the colours of the active VCL style instead of `StylePreset` |
 | `HandleF1` | Only FMX: `False` leaves the F1 key to the application |
 
@@ -29,7 +30,7 @@ HelpManager.ShowHelpFor(ButtonHelp);     // what F1 would open for this control
 HelpManager.HideHelp;
 ```
 
-The `Show` methods return `False` when nothing was shown, for example because the topic does not exist or `Active` is `False`.
+The `Show` methods return `False` when what was asked for could not be shown, for example because the topic does not exist or `Active` is `False`.
 
 ## The help window {#window}
 
@@ -58,11 +59,14 @@ end;
 
 | Problem | What happens |
 |---|---|
-| The folder or the zip file in `ContentPath` does not exist | No exception. The help window opens empty |
+| The folder or the zip file in `ContentPath` does not exist | No exception. The help window opens with the page *Help content not found* and the path |
+| The folder or the zip file has no topics | No exception. The help window opens with the page *No help topics* |
 | The zip file or `help.json` is damaged | `Active := True` raises an exception |
 | The resource in `ResourceName` does not exist | `Active := True` raises an exception |
 
-An application that should start without its help checks the path and catches the exception:
+With such a page `ShowHelp` returns `True`, and `ShowTopic`, `ShowContext` and `ShowSearch` return `False`. F1 opens it too. After `ContentPath` was corrected, the next call shows the help.
+
+An application that should start without its help and disable its help button checks the path and catches the exception:
 
 ```pascal
 procedure TMainForm.LoadHelp(const APath: string);

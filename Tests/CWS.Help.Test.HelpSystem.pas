@@ -131,6 +131,49 @@ begin
   end;
 end;
 
+/// Content without topics: with OnShowNoTopics every request is accepted and answered.
+procedure TestNoTopics;
+var
+  LProject: TCWSHelpProject;
+  LRecorder: TRecorder;
+  LViewer: TCWSHelpSystemViewer;
+  LCount: Integer;
+begin
+  LCount := 0;
+  LProject := TCWSHelpProject.Create(TCWSHelpContentSource(
+    CreateMemoryZipSource(['readme.txt', 'x'])), True);
+  LRecorder := TRecorder.Create;
+  try
+    LProject.Load;
+    LViewer := CWSHelpRegisterViewer(LProject, LRecorder.Show);
+    try
+      Check(not CWSHelpShowContext(200), 'without a handler nothing is found');
+      Check(not CWSHelpShowTableOfContents, 'no contents without a handler');
+      LViewer.OnShowNoTopics :=
+        procedure
+        begin
+          Inc(LCount);
+        end;
+      Check(CWSHelpShowContext(200), 'context');
+      Check(CWSHelpShowKeyword('grid'), 'keyword');
+      Check(CWSHelpShowTopic('options#general'), 'topic');
+      Check(CWSHelpShowTableOfContents, 'contents');
+      CheckEquals(4, LCount, 'one call for each request');
+      Check(CWSHelpShowContext(0), 'no context: ignored by the help system');
+      CheckEquals(4, LCount, 'not shown for it');
+      Check(not LViewer.ShowContext(200), 'the methods return False');
+      Check(not LViewer.ShowTopicRef('grid'), 'also for a topic');
+      CheckEquals(6, LCount, 'but show the page');
+      CheckEquals('', LRecorder.Log, 'no topic shown');
+    finally
+      CWSHelpUnregisterViewer;
+    end;
+  finally
+    LRecorder.Free;
+    LProject.Free;
+  end;
+end;
+
 procedure TestRegisterUnregister;
 var
   LProject: TCWSHelpProject;
@@ -203,6 +246,7 @@ end;
 procedure RegisterHelpSystemTests(ARunner: TTestRunner);
 begin
   ARunner.Add('HelpSystem.ViewerMapping', TestViewerMapping);
+  ARunner.Add('HelpSystem.NoTopics', TestNoTopics);
   ARunner.Add('HelpSystem.RegisterUnregister', TestRegisterUnregister);
   ARunner.Add('HelpSystem.InstanceRegistration', TestInstanceRegistration);
 end;

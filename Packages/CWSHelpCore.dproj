@@ -182,6 +182,7 @@
         <DCCReference Include="..\Source\Core\CWS.Help.Core.Pack.pas"/>
         <DCCReference Include="..\Source\Core\CWS.Help.Core.Search.pas"/>
         <DCCReference Include="..\Source\Core\CWS.Help.Core.HelpSystem.pas"/>
+        <DCCReference Include="..\Source\Core\CWS.Help.Core.Texts.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

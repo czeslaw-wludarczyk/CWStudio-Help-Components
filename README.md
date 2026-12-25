@@ -148,6 +148,7 @@ The Core units use only the RTL (`System.*`). They never use `Vcl.*` or `FMX.*`.
 | `CWS.Help.Core.Pack` | `TCWSHelpPacker`: zips a content folder for the zip and resource sources |
 | `CWS.Help.Core.Search` | `TCWSHelpSearchIndex`: full-text search with ranking, prefix matching, diacritics folding, snippets |
 | `CWS.Help.Core.HelpSystem` | `TCWSHelpSystemViewer`: `System.HelpIntfs` viewer (F1, `HelpContext`, `HelpKeyword`) |
+| `CWS.Help.Core.Texts` | `TCWSHelpTexts`: captions, prompts and message pages of the containers and the help window in English and Polish |
 
 ```
  ContentSource (folder | zip | resource)
@@ -372,6 +373,7 @@ for R in Results do
 | `ShowTopicHelp(Ref)` / `Application.HelpJump` | `id`, `id#anchor`, `topic:id#anchor` |
 | `ShowTableOfContents` | `OnShowTableOfContents` (default: home topic) |
 | `ShowSearch` / `ShowIndex` (`IHelpSystem3`) | `OnShowSearch` / `OnShowIndex` |
+| any of the first four when the project has no topic with content | `OnShowNoTopics`, if assigned (the managers show a page about it); else nothing is found |
 
 ```pascal
 CWSHelpRegisterViewer(Project,
@@ -619,6 +621,7 @@ anchor and scroll position.
 | `ContentPath` (alias `ContentFolder`), `ResourceName`, `Project` | content; the first one set wins: `Project` (external), `ResourceName`, `ContentPath` |
 | `HomeTopic`, `ShowOutline`, `ShowToolbar`, `OutlineWidth` | |
 | `TreeOptions` | functions and sizes of the contents tree, see [Contents tree options](#contents-tree-options) |
+| `Texts` | language and wording of captions, prompts and messages, see [Texts and languages](#texts-and-languages) |
 | `Viewer` | the inner `TCWSHelpViewer` (published sub-component) |
 | `OwnsProject` | True when the container created the project and frees it |
 | `GoTopic(Ref or Topic, Anchor)`, `GoHome`, `GoBack`, `GoForward`, `GoPreviousTopic`, `GoNextTopic`, `GoContext(Ctx)`, `GoKeyword(Kw)` | return False when the target does not exist |
@@ -654,6 +657,36 @@ Help.TreeOptions.HeadingMaxLevel := 2;
 Help.TreeOptions.ShowExpandButtons := False;
 ```
 
+#### Texts and languages
+
+`Texts` (`TCWSHelpTexts` in `CWS.Help.Core.Texts`) is the same in VCL and FMX, in the container and in the
+manager, which hands it to the help window. Changes take effect at once and keep the topic, the search and
+the scroll positions. Use `BeginUpdate` / `EndUpdate` around several changes.
+
+| Property | Text |
+|---|---|
+| `Language` | `hlgEnglish` (default), `hlgPolish`, `hlgSystem` (Polish on a system with a Polish user interface, else English) |
+| `WindowCaption` | caption of the help window when neither `FormCaption` nor the project has one |
+| `Contents`, `Search` | tabs of the left panel |
+| `FindInTopic`, `SearchAllTopics` | prompts of the edits |
+| `Back`, `Forward`, `Home`, `PreviousTopic`, `NextTopic`, `FindNext`, `FindPrevious` | toolbar: captions or hints. The keys in brackets are added to the hints |
+| `PreviousButton`, `NextButton` | short captions beside the arrows, native look of FMX only |
+| `NoMatches`, `NoResults` | nothing found in the topic, in all topics |
+| `ResultCount` | number of results: the forms separated by `\|`, `%d` is the number. One form for all numbers, two (`%d result\|%d results`) for 1 and the others, three for 1, for 2 to 4, 22 to 24 and so on, and for the others, as in Polish |
+| `NotFoundTitle`, `NotFoundText`, `LoadErrorTitle`, `NoTopicsTitle`, `NoTopicsText`, `TopicNotFoundTitle`, `TopicNotFoundText`, `TopicEmptyText`, `NoContentTitle`, `NoContentText`, `ResourceTitle`, `ResourceText` | message pages in place of a topic; the texts are Markdown and `%s` is the path, the topic or the resource |
+
+A text that is assigned replaces the one of the language, also after a change of `Language`; `''` brings the
+text of the language back. Only own texts are stored in the form file. For another language set all of them.
+`BackHint`, `ForwardHint`, `ResultCountText(Count)` and `GetPage` give the composed texts.
+
+```pascal
+HelpManager.Texts.Language := hlgPolish;          // uses CWS.Help.Core.Texts
+HelpManager.Texts.WindowCaption := 'Podręcznik';
+```
+
+Not included: messages of exceptions (also on the page *Help content cannot be loaded*), titles of callouts
+(`> [!NOTE] Uwaga` sets one in the topic) and the menus of the edits, which come from Windows or the RTL.
+
 ### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Vcl.HelpForm`)
 
 `TCWSHelpManager` (non-visual) loads the project and registers it with `System.HelpIntfs`.
@@ -665,14 +698,16 @@ hosting a `TCWSHelpContainer` (`TCWSHelpForm.Instance.Container`).
 | Member | Notes |
 |---|---|
 | `ContentPath`, `ResourceName`, `Project` | `ResourceName` takes precedence over `ContentPath`; `Project` is external |
-| `FormCaption` | caption of the help window (default: title of the project) |
+| `FormCaption` | caption of the help window (default: title of the project, else `Texts.WindowCaption`) |
 | `HomeTopic` | topic shown by `ShowHelp` (default: home topic of the project) |
 | `TreeOptions` | [contents tree](#contents-tree-options) of the help window |
+| `Texts` | [language and wording](#texts-and-languages) of the help window |
 | `StylePreset: TCWSHelpStylePreset` | `hspLight`, `hspDark` |
 | `FollowVclStyle` | VCL only: use the colours of the active VCL style; overrides `StylePreset` |
 | `Active` | loads the project and registers the viewer; `Project` is nil while inactive |
 | `ShowHelp`, `ShowTopic(Ref)`, `ShowContext(Ctx)`, `ShowSearch(Text)`, `ShowHelpFor(Control)` | return False when nothing was shown (inactive, no content, unknown topic); `ShowHelpFor` walks up the parent chain to the first `HelpContext` / `HelpKeyword`, else calls `ShowHelp` |
 | `HideHelp` | |
+| Missing content | a `ContentPath` that does not exist, or content without topics, raises no exception: the help window shows a page that says so (with the path) for every `ShowXxx` method and for F1. `ShowHelp` returns True, `ShowTopic`, `ShowContext` and `ShowSearch` return False. A damaged zip or `help.json` and a missing resource raise an exception when `Active` becomes True |
 | `OnApplyStyle(Sender, Form)` | after `StylePreset` or the VCL style was loaded into the help window: apply own colours to `Form.Container` (public, not published) |
 | `FormClass` | class of the help window, a descendant of `TCWSHelpForm` that overrides `Create` (public, not published). A shared window of another class is freed and created again, so do not change it in an event of that window |
 
@@ -975,7 +1010,7 @@ build.bat [target ...] [32|64]        without a target: all; without 32 or 64: b
 |---|---|---|
 | `core` (or `tests`) | Core package and tests (details below) | `build\Win32`, `build\Win64`, `build\Linux64`, `build\OSXARM64` |
 | `vcl` | `CWSHelpCore`, `CWSHelpVcl`, `dclCWSHelpVcl` packages and `VclDemo` | `build\Win32`, `build\Win64` (packages in `pkg`) |
-| `vclfluent` | the packages with `CWSHelpVclFluent`, and `VclFluentDemo`. The library is searched in `%CWSVCL_LIB%`, by default in `C:\Projekty\CWStudio-Components-Library` | `build\VclFluent\<platform>` |
+| `vclfluent` | the packages with `CWSHelpVclFluent`, and `VclFluentDemo`. The library is searched in `%CWSVCL_LIB%`, by default in the CatalogRepository of the current user | `build\VclFluent\<platform>` |
 | `fmx` | `CWSHelpCore`, `CWSHelpFmx`, `dclCWSHelpFmx` packages and `FmxDemo`; FMX units for Linux64 and macOS ARM64 (compile only) | `build\Fmx\<platform>` |
 | `fmxwinui` | the packages with `CWSHelpFmxWinUI`, and `FmxWinUIDemo`; the unit for macOS ARM64 (compile only). The library is searched in `%CWSFMX_LIB%`, by default in the CatalogRepository of the current user | `build\FmxWinUI\<platform>` |
 | `editor` | `CWSHelpEditorTests` with their run, and the help editor (needs `%CWSFMX_LIB%`) | `build\Editor\<platform>` |

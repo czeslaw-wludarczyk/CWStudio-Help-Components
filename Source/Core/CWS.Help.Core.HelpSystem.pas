@@ -9,6 +9,7 @@ unit CWS.Help.Core.HelpSystem;
     ShowHelp(Keyword)       -> topics with the keyword, else a topic reference
     ShowTopicHelp(Ref)      -> topic reference "id", "id#anchor", "topic:id#anchor"
     ShowTableOfContents     -> OnShowTableOfContents (default: home topic)
+    any of these            -> OnShowNoTopics, when the project has nothing to show
 
   The UI layer (VCL / FMX) handles OnShowTopic, e.g. by showing a help form.
 
@@ -54,6 +55,9 @@ type
     FOnShowSearch: TCWSHelpTextRequestEvent;
     FOnShowIndex: TCWSHelpTextRequestEvent;
     FOnSoftShutDown: TProc;
+    FOnShowNoTopics: TProc;
+    function NoTopics: Boolean;
+    function ShowNoTopics: Boolean;
     function AcceptsHelpFile(const AHelpFileName: string): Boolean;
     function KeywordTopics(const AKeyword: string): TArray<TCWSHelpTopic>;
     function GetRegistered: Boolean;
@@ -112,6 +116,11 @@ type
     property OnShowIndex: TCWSHelpTextRequestEvent read FOnShowIndex write FOnShowIndex;
     /// <summary>The help system asks to hide all help windows.</summary>
     property OnSoftShutDown: TProc read FOnSoftShutDown write FOnSoftShutDown;
+    /// <summary>The project has no topic with content (its folder does not exist, for
+    /// example). When assigned, the viewer accepts every request to such a project and
+    /// calls this in place of OnShowTopic, so that the application can say what is wrong;
+    /// the ShowXxx methods return False. Default when unassigned: nothing is found.</summary>
+    property OnShowNoTopics: TProc read FOnShowNoTopics write FOnShowNoTopics;
   end;
 
 /// <summary>Creates (first call) and registers the global viewer for
@@ -179,6 +188,19 @@ begin
   Result := FManager <> nil;
 end;
 
+function TCWSHelpSystemViewer.NoTopics: Boolean;
+begin
+  Result := Assigned(FOnShowNoTopics) and (FProject <> nil) and (FProject.Home = nil);
+end;
+
+/// <summary>True when there is nothing to show and that was shown.</summary>
+function TCWSHelpSystemViewer.ShowNoTopics: Boolean;
+begin
+  Result := NoTopics;
+  if Result then
+    FOnShowNoTopics();
+end;
+
 function TCWSHelpSystemViewer.AcceptsHelpFile(const AHelpFileName: string): Boolean;
 begin
   Result := (FHelpFile = '') or (AHelpFileName = '') or
@@ -207,6 +229,8 @@ var
   LTopics: TArray<TCWSHelpTopic>;
   LTopic: TCWSHelpTopic;
 begin
+  if ShowNoTopics then
+    Exit(False);
   LTopics := KeywordTopics(AKeyword);
   if Length(LTopics) = 0 then
     Exit(False);
@@ -226,7 +250,7 @@ var
   LTopic: TCWSHelpTopic;
   LAnchor: string;
 begin
-  if FProject = nil then
+  if (FProject = nil) or ShowNoTopics then
     Exit(False);
   if (ARef.IndexOf('#') < 0) and ShowKeyword(ARef) then
     Exit(True);
@@ -236,14 +260,15 @@ end;
 
 function TCWSHelpSystemViewer.ShowContext(AContext: THelpContext): Boolean;
 begin
-  Result := (FProject <> nil) and ShowTopic(FProject.FindByContext(AContext), '');
+  Result := (FProject <> nil) and not ShowNoTopics and
+    ShowTopic(FProject.FindByContext(AContext), '');
 end;
 
 procedure TCWSHelpSystemViewer.ShowTableOfContents;
 begin
   if Assigned(FOnShowTableOfContents) then
     FOnShowTableOfContents()
-  else if FProject <> nil then
+  else if (FProject <> nil) and not ShowNoTopics then
     ShowTopic(FProject.Home, '');
 end;
 
@@ -259,6 +284,8 @@ var
   LTopic: TCWSHelpTopic;
   LAnchor: string;
 begin
+  if NoTopics then
+    Exit(1);
   Result := Length(KeywordTopics(HelpString));
   if (Result = 0) and (FProject <> nil) and (HelpString.Trim <> '') and
     FProject.ResolveTopicRef(HelpString, LTopic, LAnchor) then
@@ -275,7 +302,7 @@ end;
 
 function TCWSHelpSystemViewer.CanShowTableOfContents: Boolean;
 begin
-  Result := (FProject <> nil) and (FProject.TopicCount > 0);
+  Result := (FProject <> nil) and ((FProject.TopicCount > 0) or NoTopics);
 end;
 
 procedure TCWSHelpSystemViewer.ShowHelp(const HelpString: string);
@@ -308,8 +335,8 @@ var
   LTopic: TCWSHelpTopic;
   LAnchor: string;
 begin
-  Result := (FProject <> nil) and (Topic.Trim <> '') and
-    FProject.ResolveTopicRef(Topic, LTopic, LAnchor);
+  Result := NoTopics or ((FProject <> nil) and (Topic.Trim <> '') and
+    FProject.ResolveTopicRef(Topic, LTopic, LAnchor));
 end;
 
 procedure TCWSHelpSystemViewer.DisplayTopic(const Topic: string);
@@ -322,7 +349,8 @@ var
   LTopic: TCWSHelpTopic;
   LAnchor: string;
 begin
-  if (FProject <> nil) and FProject.ResolveTopicRef(Topic, LTopic, LAnchor) then
+  if (FProject <> nil) and not ShowNoTopics and
+    FProject.ResolveTopicRef(Topic, LTopic, LAnchor) then
   begin
     if Anchor <> '' then
       LAnchor := Anchor;
@@ -333,8 +361,9 @@ end;
 function TCWSHelpSystemViewer.UnderstandsContext(const ContextID: THelpContext;
   const HelpFileName: string): Boolean;
 begin
+  // 0 = a menu item without a context
   Result := (FProject <> nil) and AcceptsHelpFile(HelpFileName) and
-    (FProject.FindByContext(ContextID) <> nil);
+    ((NoTopics and (ContextID <> 0)) or (FProject.FindByContext(ContextID) <> nil));
 end;
 
 procedure TCWSHelpSystemViewer.DisplayHelpByContext(const ContextID: THelpContext;
@@ -388,6 +417,7 @@ begin
   GViewer.OnShowSearch := nil;
   GViewer.OnShowIndex := nil;
   GViewer.OnSoftShutDown := nil;
+  GViewer.OnShowNoTopics := nil;
   GViewer.Project := nil;
   GViewer := nil;
   GViewerRef := nil;

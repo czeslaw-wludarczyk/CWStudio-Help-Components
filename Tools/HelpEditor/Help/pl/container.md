@@ -10,7 +10,7 @@ Kontener to cała pomoc w jednej kontrolce: pasek narzędzi z historią i ście�
 | `ResourceName` | Plik zip dołączony do exe jako zasób |
 | `ContentPath` | Folder lub plik zip |
 
-Jeżeli ustawionych jest kilka, używana jest pierwsza w tej kolejności. Gdy treści nie da się wczytać, na kontrolce pojawia się komunikat, a nie wyjątek. `Reload` wczytuje treść ponownie.
+Jeżeli ustawionych jest kilka, używana jest pierwsza w tej kolejności. Gdy treści brakuje, jest uszkodzona albo nie ma w niej tematów, na kontrolce pojawia się komunikat, a nie wyjątek. `Reload` wczytuje treść ponownie.
 
 ## Nawigacja w kodzie {#navigation}
 
@@ -54,6 +54,31 @@ finally
   HelpContainer.TreeOptions.EndUpdate;
 end;
 ```
+
+## Język i teksty {#texts}
+
+Karty, przyciski, podpowiedzi i komunikaty są po angielsku albo po polsku. Język ustala `Texts`. Działa tak samo w kontenerze i w managerze, w VCL i w FMX, i można go zmienić w każdej chwili.
+
+| `Texts.Language` | Język |
+|---|---|
+| `hlgEnglish` | Angielski, domyślny |
+| `hlgPolish` | Polski |
+| `hlgSystem` | Polski w polskim systemie, angielski w każdym innym |
+
+```pascal
+// uses CWS.Help.Core.Texts
+HelpManager.Texts.Language := hlgPolish;
+HelpContainer.Texts.Language := hlgSystem;
+```
+
+Pod `Texts` jest też osobna właściwość dla każdego tekstu. Własny tekst zastępuje tekst danego języka, a pusty go przywraca:
+
+```pascal
+HelpContainer.Texts.Contents := 'Tematy';
+HelpContainer.Texts.SearchAllTopics := 'Szukaj w podręczniku';
+```
+
+Dla innego języka trzeba ustawić wszystkie teksty. W tekście komunikatu `%s` oznacza ścieżkę lub temat. W `ResultCount` `%d` to liczba, a pionowa kreska oddziela kolejne formy. W języku polskim są trzy: `'%d wynik|%d wyniki|%d wyników'`.
 
 ## Kolory w FMX {#chrome}
 

@@ -20,7 +20,7 @@ They are on the palette page **CWS Help**. A form can use several of them at onc
 | `TCWSHelpContainer` | `CWS.Help.Vcl.Container` | `CWS.Help.Fmx.Container` |
 | `TCWSHelpViewer` | `CWS.Help.Vcl.Viewer` | `CWS.Help.Fmx.Viewer` |
 
-The event types are in `CWS.Help.Core.Viewer` and `CWS.Help.Core.Document`, the style presets `hspLight` and `hspDark` in `CWS.Help.Core.Style`. Do not use the VCL and the FMX units together in one unit: the class names are the same.
+The event types are in `CWS.Help.Core.Viewer` and `CWS.Help.Core.Document`, the style presets `hspLight` and `hspDark` in `CWS.Help.Core.Style`, the languages `hlgEnglish`, `hlgPolish` and `hlgSystem` in `CWS.Help.Core.Texts`. Do not use the VCL and the FMX units together in one unit: the class names are the same.
 
 ## Installation {#install}
 

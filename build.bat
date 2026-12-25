@@ -22,9 +22,9 @@ rem          editor     build\Editor\<platform>
 rem Targets with different output folders can run at the same time. "core" and "vcl" share
 rem build\<platform>: do not run these two at the same time (and "all" with none of them).
 rem
-rem CWSVCL_LIB = folder of the CWStudio Components Library (VCL), by default
-rem C:\Projekty\CWStudio-Components-Library. CWSFMX_LIB = folder of the CWStudio FMX
-rem Components Library, by default the one in the CatalogRepository of the current user.
+rem CWSVCL_LIB = folder of the CWStudio Components Library (VCL), CWSFMX_LIB = folder of the
+rem CWStudio FMX Components Library; by default both are searched in the CatalogRepository of
+rem the current user.
 rem The libraries are only read: they are compiled into our build folder. What needs a
 rem library that is not there is skipped with a note, and that is not an error.
 setlocal
@@ -48,7 +48,7 @@ if not defined TARGETS set TARGETS=core vcl vclfluent fmx fmxwinui editor
 if not defined BITLIST set BITLIST=32 64
 
 call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat"
-if not defined CWSVCL_LIB set CWSVCL_LIB=C:\Projekty\CWStudio-Components-Library
+if not defined CWSVCL_LIB set CWSVCL_LIB=%USERPROFILE%\Documents\Embarcadero\Studio\37.0\CatalogRepository\CWStudio-Components-Library
 if not defined CWSFMX_LIB set CWSFMX_LIB=%USERPROFILE%\Documents\Embarcadero\Studio\37.0\CatalogRepository\CWStudio-FMX-Components-Library
 set SRC=%ROOT%Source
 set FLAGS=-B -Q -W+ -H+
@@ -76,7 +76,7 @@ exit /b 1
 rem ------------------------------------------------------------------ targets
 :core
 set NS=-NSSystem;Winapi;System.Win
-set CORE_UNITS=Types Document InlineParser Parser Style Viewer Canvas Layout.Types InlineLayout Highlight Layout Content Project Check Pack Search HelpSystem
+set CORE_UNITS=Types Document InlineParser Parser Style Viewer Canvas Layout.Types InlineLayout Highlight Layout Content Project Check Pack Search HelpSystem Texts
 for %%B in (%BITLIST%) do call :package %%B "%ROOT%build\Win%%B" CWSHelpCore || exit /b 1
 for %%P in (linux64:Linux64 osxarm64:OSXARM64) do for /f "tokens=1,2 delims=:" %%A in ("%%P") do (
   echo === Core units %%B ===
