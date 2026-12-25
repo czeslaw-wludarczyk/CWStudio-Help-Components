@@ -170,6 +170,7 @@
         <DCCReference Include="CWSHelpCore.dcp"/>
         <DCCReference Include="CWSHelpFmx.dcp"/>
         <DCCReference Include="..\Source\Fmx\WinUI\CWS.Help.Fmx.WinUI.Chrome.pas"/>
+        <DCCReference Include="..\Source\Fmx\WinUI\CWS.Help.Fmx.WinUI.EditMenu.pas"/>
         <DCCReference Include="..\Source\Fmx\WinUI\CWS.Help.Fmx.WinUI.HelpForm.pas"/>
         <DCCReference Include="..\Source\Fmx\WinUI\CWS.Help.Fmx.WinUI.pas"/>
         <BuildConfiguration Include="Base">

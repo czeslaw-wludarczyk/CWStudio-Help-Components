@@ -19,7 +19,8 @@ type
     ecUndo, ecRedo, ecCut, ecCopy, ecPaste, ecSelectAll,
     ecFind, ecReplace, ecFindNext, ecFindPrevious, ecCloseFind,
     ecHeading1, ecHeading2, ecHeading3, ecBold, ecItalic, ecCode, ecLink, ecTopicLink, ecImage,
-    ecBullets, ecNumbers, ecTable, ecWordWrap, ecIssues, ecResults, ecAbout);
+    ecBullets, ecNumbers, ecTable, ecWordWrap, ecIssues, ecResults,
+    ecHelp, ecEnglish, ecPolish, ecAbout);
 
   TCWSHelpCommandEvent = procedure(Sender: TObject; ACommand: TCWSHelpCommand) of object;
 
@@ -170,6 +171,9 @@ const
     (Text: '&Word wrap'; Glyph: #$E751),
     (Text: '&Issues'; Glyph: #$E7BA),
     (Text: '&Search results'; Glyph: #$E721),
+    (Text: '&Help contents'; Glyph: #$E897; Key: vkF1),
+    (Text: '&English'),
+    (Text: '&Polski'),
     (Text: '&About...'; Glyph: #$E946));
 
 function IsTextGlyph(const AGlyph: string): Boolean;

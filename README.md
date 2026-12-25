@@ -844,6 +844,10 @@ of the form that owns it), on other forms the application accent and the Windows
 of theme and accent are followed at runtime; topic, position, selection, matches and zoom stay.
 With an active backdrop (Mica) the toolbar and the left panel are transparent.
 
+The edit fields of the container get the context menu of `CWS.Help.Fmx.WinUI.EditMenu` in the
+colours of the theme (the menu of FMX is always light). `TCWSHelpEditMenu.Attach(Self)` gives it to
+the edit fields of your own form too; a `PopupMenu` of the application is never replaced.
+
 * **Container**: subtle icon buttons (the texts become hints), text boxes with an accent line when
   focused, tabs like a SelectorBar, and rounded rows with an accent pill in the contents tree and the
   search results. They are painted by `TCWSHelpWinUIChromePainter` (`ChromePainterClass`).
@@ -921,6 +925,14 @@ without the library only the tests are built.
   links cannot be changed without changing anything else is left alone and named.
 * Every topic keeps its own undo steps, selection and scroll position until the project is closed or its
   file is read again from disk. Replace and updated links can be undone topic by topic.
+
+**Built-in help**: **Help > Help contents** (F1) opens the help of the editor, shown with the components of
+this library in the theme of the editor; F1 opens the topic about what has the focus. **Help > English** and
+**Help > Polski** choose the language (by default that of Windows) and the choice is remembered. The sources
+are the two help projects `Tools\HelpEditor\Help\en` and `Help\pl`, with the same topic ids and anchors:
+open them in the editor itself. `Tools\HelpEditor\MakeHelp.ps1` packs them into `CWSHelpEditor.Help.res`
+(RCDATA `HELP_EN` and `HELP_PL`), which is in git and linked into the exe. Run it after a change of the help,
+before a build in the IDE or with msbuild; `build.bat editor` runs it itself.
 
 Switches: `-topic=id`, `-check`, `-settings=file`, `-light`, `-dark`, `-scale=percent`, `-autoclose=ms`.
 Settings are in `%APPDATA%\CWSHelpEditor\settings.ini`.

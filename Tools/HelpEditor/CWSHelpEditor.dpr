@@ -28,6 +28,7 @@ uses
   CWS.HelpEditor.Settings in 'CWS.HelpEditor.Settings.pas',
   CWS.HelpEditor.Commands in 'CWS.HelpEditor.Commands.pas',
   CWS.HelpEditor.Dialogs in 'CWS.HelpEditor.Dialogs.pas',
+  CWS.HelpEditor.Help in 'CWS.HelpEditor.Help.pas',
   CWS.HelpEditor.TextEditor in 'CWS.HelpEditor.TextEditor.pas',
   CWS.HelpEditor.Tree in 'CWS.HelpEditor.Tree.pas',
   CWS.HelpEditor.Splitter in 'CWS.HelpEditor.Splitter.pas',
@@ -37,6 +38,8 @@ uses
   CWS.HelpEditor.Main in 'CWS.HelpEditor.Main.pas' {MainForm};
 
 {$R 'CWSHelpEditor.res'}
+// the built-in help, written by MakeHelp.ps1
+{$R 'CWSHelpEditor.Help.res'}
 
 procedure ApplyScale;
 var

@@ -1,0 +1,209 @@
+{
+  "title": "CWSHelp editor help",
+  "home": "index",
+  "topics": [
+    {
+      "id": "index",
+      "file": "index.md",
+      "title": "Introduction",
+      "contexts": [100],
+      "keywords": ["start", "introduction", "overview"]
+    },
+    {
+      "id": "editor",
+      "file": "",
+      "title": "The help editor",
+      "children": [
+        {
+          "id": "editor-window",
+          "file": "editor-window.md",
+          "title": "The editor window",
+          "contexts": [110],
+          "keywords": ["window", "menu", "toolbar", "status bar", "language"]
+        },
+        {
+          "id": "editor-projects",
+          "file": "editor-projects.md",
+          "title": "Projects",
+          "contexts": [111],
+          "keywords": ["project", "new project", "open", "save", "help.json", "export"]
+        },
+        {
+          "id": "editor-topics",
+          "file": "editor-topics.md",
+          "title": "Topics and the contents tree",
+          "contexts": [112],
+          "keywords": ["topic", "group", "contents", "move", "drag and drop", "remove"]
+        },
+        {
+          "id": "editor-properties",
+          "file": "editor-properties.md",
+          "title": "Topic properties",
+          "contexts": [113],
+          "keywords": ["properties", "id", "file", "contexts", "keywords", "home topic"]
+        },
+        {
+          "id": "editor-text",
+          "file": "editor-text.md",
+          "title": "Writing text",
+          "contexts": [114],
+          "keywords": ["text", "formatting", "undo", "redo", "word wrap"]
+        },
+        {
+          "id": "editor-links",
+          "file": "editor-links.md",
+          "title": "Links and images in the editor",
+          "contexts": [115],
+          "keywords": ["insert link", "insert image", "link to topic"]
+        },
+        {
+          "id": "editor-find",
+          "file": "editor-find.md",
+          "title": "Find and replace",
+          "contexts": [116],
+          "keywords": ["find", "replace", "search results", "all topics"]
+        },
+        {
+          "id": "editor-check",
+          "file": "editor-check.md",
+          "title": "Checking a project",
+          "contexts": [117],
+          "keywords": ["check", "issues", "errors", "broken links"]
+        },
+        {
+          "id": "editor-preview",
+          "file": "editor-preview.md",
+          "title": "Preview",
+          "contexts": [118],
+          "keywords": ["preview", "zoom"]
+        },
+        {
+          "id": "editor-shortcuts",
+          "file": "editor-shortcuts.md",
+          "title": "Keyboard shortcuts",
+          "contexts": [119],
+          "keywords": ["keyboard", "shortcuts", "keys"]
+        },
+        {
+          "id": "editor-commandline",
+          "file": "editor-commandline.md",
+          "title": "Command line and settings",
+          "contexts": [120],
+          "keywords": ["command line", "switches", "settings", "settings.ini"]
+        }
+      ]
+    },
+    {
+      "id": "markdown",
+      "file": "",
+      "title": "Markdown",
+      "children": [
+        {
+          "id": "markdown-basics",
+          "file": "markdown-basics.md",
+          "title": "Text, headings and lists",
+          "contexts": [200],
+          "keywords": ["markdown", "heading", "bold", "italic", "list", "quote"]
+        },
+        {
+          "id": "markdown-links",
+          "file": "markdown-links.md",
+          "title": "Links and images",
+          "contexts": [201],
+          "keywords": ["link", "anchor", "image", "app link"]
+        },
+        {
+          "id": "markdown-tables",
+          "file": "markdown-tables.md",
+          "title": "Tables and callouts",
+          "contexts": [202],
+          "keywords": ["table", "callout", "note", "warning"]
+        },
+        {
+          "id": "markdown-code",
+          "file": "markdown-code.md",
+          "title": "Code",
+          "contexts": [203],
+          "keywords": ["code block", "syntax highlighting"]
+        }
+      ]
+    },
+    {
+      "id": "components",
+      "file": "",
+      "title": "Components for VCL and FMX",
+      "children": [
+        {
+          "id": "components-overview",
+          "file": "components-overview.md",
+          "title": "The components",
+          "contexts": [300],
+          "keywords": ["components", "installation", "packages", "palette", "units"]
+        },
+        {
+          "id": "quickstart-vcl",
+          "file": "quickstart-vcl.md",
+          "title": "Quick start for VCL",
+          "contexts": [301],
+          "keywords": ["quick start vcl", "vcl"]
+        },
+        {
+          "id": "quickstart-fmx",
+          "file": "quickstart-fmx.md",
+          "title": "Quick start for FMX",
+          "contexts": [302],
+          "keywords": ["quick start fmx", "fmx", "firemonkey"]
+        },
+        {
+          "id": "viewer",
+          "file": "viewer.md",
+          "title": "TCWSHelpViewer",
+          "contexts": [303],
+          "keywords": ["TCWSHelpViewer", "viewer", "markdown file"]
+        },
+        {
+          "id": "container",
+          "file": "container.md",
+          "title": "TCWSHelpContainer",
+          "contexts": [304],
+          "keywords": ["TCWSHelpContainer", "container", "TreeOptions"]
+        },
+        {
+          "id": "manager",
+          "file": "manager.md",
+          "title": "TCWSHelpManager and the help window",
+          "contexts": [305],
+          "keywords": ["TCWSHelpManager", "TCWSHelpForm", "help window"]
+        },
+        {
+          "id": "f1",
+          "file": "f1.md",
+          "title": "F1 and context help",
+          "contexts": [306],
+          "keywords": ["F1", "HelpContext", "HelpKeyword", "context help"]
+        },
+        {
+          "id": "packaging",
+          "file": "packaging.md",
+          "title": "Packaging the help",
+          "contexts": [307],
+          "keywords": ["zip", "resource", "RCDATA", "ResourceName"]
+        },
+        {
+          "id": "looks",
+          "file": "looks.md",
+          "title": "Looks",
+          "contexts": [308],
+          "keywords": ["style", "colours", "dark mode", "Fluent", "WinUI"]
+        },
+        {
+          "id": "vcl-fmx-differences",
+          "file": "vcl-fmx-differences.md",
+          "title": "Differences between VCL and FMX",
+          "contexts": [309],
+          "keywords": ["differences", "porting"]
+        }
+      ]
+    }
+  ]
+}

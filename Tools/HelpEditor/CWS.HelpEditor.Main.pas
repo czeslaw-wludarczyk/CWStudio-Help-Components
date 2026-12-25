@@ -17,7 +17,7 @@ uses
   CWS.HelpEditor.Buffer, CWS.HelpEditor.Markdown, CWS.HelpEditor.Model,
   CWS.HelpEditor.Settings, CWS.HelpEditor.Commands, CWS.HelpEditor.TextEditor,
   CWS.HelpEditor.Tree, CWS.HelpEditor.Splitter, CWS.HelpEditor.TopicPanel, CWS.HelpEditor.FindBar,
-  CWS.HelpEditor.Search;
+  CWS.HelpEditor.Search, CWS.HelpEditor.Help;
 
 type
   /// <summary>What the pane below the text shows.</summary>
@@ -71,6 +71,7 @@ type
   private
     FModel: TCWSHelpEditorModel;
     FSettings: TCWSHelpEditorSettings;
+    FHelp: TCWSHelpEditorHelp;
     FCommands: TCWSHelpCommands;
     FTree: TCWSHelpEditorTree;
     FFrame: TTopicPanel;
@@ -136,6 +137,9 @@ type
     function BottomTable: TCWSFMXTableView;
     procedure OpenIssue;
     procedure ShowAbout;
+    /// <summary>Id of the help topic about what has the focus.</summary>
+    function HelpTopic: string;
+    procedure ChooseLanguage(const ALanguage: string);
     { Find and replace }
     procedure ShowFindBar(AReplace: Boolean);
     procedure CloseFindBar;
@@ -217,7 +221,7 @@ implementation
 uses
   Winapi.Windows, Winapi.MultiMon, FMX.Platform.Win,
   System.Math, System.IOUtils, System.Generics.Collections,
-  CWS.Help.Core.Content, CWS.Help.Fmx.WinUI,
+  CWS.Help.Core.Content, CWS.Help.Fmx.WinUI, CWS.Help.Fmx.WinUI.EditMenu,
   CWS.HelpEditor.Dialogs, CWS.HelpEditor.LinkDialog;
 
 const
@@ -263,6 +267,7 @@ begin
     Theme := wtDark;
   CreateControls;
   BuildMenus;
+  FHelp := TCWSHelpEditorHelp.Create(Self, FSettings.Language);
   FCommands.FillBar(BarProject, [ecNew, ecOpen, ecSave, ecLine, ecCheck, ecExport]);
   FTreeTools.Fill(FCommands, [ecAddTopic, ecAddChild, ecAddGroup, ecRemove, ecLine, ecMoveUp,
     ecMoveDown, ecOutdent, ecIndent]);
@@ -284,6 +289,7 @@ procedure TMainForm.FormDestroy(Sender: TObject);
 begin
   FReady := False;
   Application.OnIdle := nil;
+  FreeAndNil(FHelp);
   FSettings.Free;
   FModel.Free;
 end;
@@ -354,6 +360,9 @@ begin
   FSplitPreview := NewSplitter(PaneRight, True);
   FSplitBottom := NewSplitter(PaneRight, False);
   FSplitBottom.Visible := False;
+
+  // property and find fields; the Markdown memo keeps its own menu
+  TCWSHelpEditMenu.Attach(Self);
 end;
 
 procedure TMainForm.BuildMenus;
@@ -376,7 +385,7 @@ begin
   AddMenu('&Insert', [ecHeading1, ecHeading2, ecHeading3, ecLine, ecBold, ecItalic, ecCode,
     ecLine, ecLink, ecTopicLink, ecImage, ecLine, ecBullets, ecNumbers, ecTable]);
   AddMenu('&View', [ecWordWrap, ecLine, ecIssues, ecResults]);
-  AddMenu('&Help', [ecAbout]);
+  AddMenu('&Help', [ecHelp, ecLine, ecEnglish, ecPolish, ecLine, ecAbout]);
   FCommands.FillMenu(MenuText, [ecUndo, ecRedo, ecLine, ecCut, ecCopy, ecPaste, ecLine,
     ecSelectAll]);
   FCommands.FillMenu(MenuTree, [ecAddTopic, ecAddChild, ecAddGroup, ecLine, ecRemove, ecLine,
@@ -580,6 +589,8 @@ begin
   for LCommand := ecHeading1 to ecTable do
     FCommands.Enabled[LCommand] := LText;
   FCommands.Checked[ecWordWrap] := FMemo.Wrap;
+  FCommands.Checked[ecEnglish] := FHelp.Language = 'en';
+  FCommands.Checked[ecPolish] := FHelp.Language = 'pl';
 end;
 
 procedure TMainForm.CommandExecute(Sender: TObject; ACommand: TCWSHelpCommand);
@@ -624,6 +635,9 @@ begin
     ecReplace: ShowFindBar(True);
     ecFindNext, ecFindPrevious: FindNext(ACommand = ecFindPrevious);
     ecCloseFind: CloseFindBar;
+    ecHelp: FHelp.Show(HelpTopic);
+    ecEnglish: ChooseLanguage('en');
+    ecPolish: ChooseLanguage('pl');
     ecAbout: ShowAbout;
   end;
 end;
@@ -945,6 +959,8 @@ procedure TMainForm.FormClose(Sender: TObject; var Action: TCloseAction);
 var
   LValue: string;
 begin
+  // the help window does not outlive the editor
+  FHelp.Hide;
   // the sizes of a scaled window are not those of the user
   if not SwitchValue('scale', LValue) then
     StoreSettings;
@@ -988,6 +1004,40 @@ begin
   CWSHelpAsk(Self, AppTitle, 'Editor for CWSHelp projects: help.json and Markdown topics.' +
     sLineBreak + sLineBreak + 'Uses CWStudio components by Czes'#322'aw W'#322'udarczyk',
     ['Close']);
+end;
+
+{ Help }
+
+function TMainForm.HelpTopic: string;
+var
+  LObject: TFmxObject;
+begin
+  LObject := nil;
+  if Focused <> nil then
+    LObject := Focused.GetObject;
+  while LObject <> nil do
+  begin
+    if LObject = FTree then
+      Exit('editor-topics');
+    if LObject = PaneProperties then
+      Exit('editor-properties');
+    if LObject = FMemo then
+      Exit('editor-text');
+    if (LObject = FFindBar) or (LObject = TableResults) then
+      Exit('editor-find');
+    if LObject = TableIssues then
+      Exit('editor-check');
+    if LObject = PanePreview then
+      Exit('editor-preview');
+    LObject := LObject.Parent;
+  end;
+  Result := 'index';
+end;
+
+procedure TMainForm.ChooseLanguage(const ALanguage: string);
+begin
+  FSettings.Language := ALanguage;
+  FHelp.ChooseLanguage(ALanguage, HelpTopic);
 end;
 
 { Issues }

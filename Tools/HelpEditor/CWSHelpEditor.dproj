@@ -82,6 +82,7 @@
         <DCCReference Include="CWS.HelpEditor.Settings.pas"/>
         <DCCReference Include="CWS.HelpEditor.Commands.pas"/>
         <DCCReference Include="CWS.HelpEditor.Dialogs.pas"/>
+        <DCCReference Include="CWS.HelpEditor.Help.pas"/>
         <DCCReference Include="CWS.HelpEditor.TextEditor.pas"/>
         <DCCReference Include="CWS.HelpEditor.Tree.pas"/>
         <DCCReference Include="CWS.HelpEditor.Splitter.pas"/>

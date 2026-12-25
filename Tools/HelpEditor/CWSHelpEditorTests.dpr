@@ -1,9 +1,10 @@
 program CWSHelpEditorTests;
 
 { Console test of the help editor without its UI: texts and encodings, Markdown
-  commands, the project model. Usage: CWSHelpEditorTests <folder of the sample
-  content> . It works on copies in the temporary folder and never writes to the
-  samples. Exit code = number of failed checks. }
+  commands, the project model, the settings and the sources of the built-in help.
+  Usage: CWSHelpEditorTests <folder of the sample content> <folder of the help
+  of the editor>. It works on copies in the temporary folder and never writes to
+  the samples. Exit code = number of failed checks. }
 
 {$APPTYPE CONSOLE}
 
@@ -20,11 +21,12 @@ uses
   CWS.HelpEditor.History in 'CWS.HelpEditor.History.pas',
   CWS.HelpEditor.Search in 'CWS.HelpEditor.Search.pas',
   CWS.HelpEditor.Links in 'CWS.HelpEditor.Links.pas',
-  CWS.HelpEditor.Model in 'CWS.HelpEditor.Model.pas';
+  CWS.HelpEditor.Model in 'CWS.HelpEditor.Model.pas',
+  CWS.HelpEditor.Settings in 'CWS.HelpEditor.Settings.pas';
 
 var
   GChecks, GFailed: Integer;
-  GSamples, GRoot: string;
+  GSamples, GHelp, GRoot: string;
 
 procedure Check(ACondition: Boolean; const AName: string);
 begin
@@ -1028,6 +1030,86 @@ begin
   end;
 end;
 
+{ Settings and the built-in help }
+
+procedure TestSettingsLanguage;
+var
+  LFile: string;
+
+  procedure CheckLanguage(const ASaved, ALoaded: string);
+  var
+    LSettings: TCWSHelpEditorSettings;
+  begin
+    LSettings := TCWSHelpEditorSettings.Create(LFile);
+    try
+      LSettings.Language := ASaved;
+      LSettings.Save;
+      LSettings.Language := '?';
+      LSettings.Load;
+      CheckText(LSettings.Language, ALoaded, 'language "' + ASaved + '"');
+    finally
+      LSettings.Free;
+    end;
+  end;
+
+begin
+  LFile := TPath.Combine(NewFolder('settings'), 'settings.ini');
+  CheckLanguage('pl', 'pl');
+  CheckLanguage('en', 'en');
+  CheckLanguage('', '');
+  CheckLanguage('PL', 'pl');
+  CheckLanguage('de', '');
+end;
+
+/// <summary>Ids of the topics in reading order, each with its anchors.</summary>
+function HelpOutline(const ALanguage: string): string;
+const
+  // those F1 asks for (TMainForm.HelpTopic)
+  F1Topics: array[0..6] of string = ('index', 'editor-topics', 'editor-properties',
+    'editor-text', 'editor-find', 'editor-check', 'editor-preview');
+var
+  LProject: TCWSHelpProject;
+  LDocument: TCWSHelpDocument;
+  LIssue: TCWSHelpIssue;
+  LId, LAnchors: string;
+  LIndex: Integer;
+begin
+  Result := '';
+  LProject := TCWSHelpProject.CreateFromPath(TPath.Combine(GHelp, ALanguage));
+  try
+    for LIssue in TCWSHelpProjectChecker.Check(LProject) do
+      Check(False, 'help ' + ALanguage + ': ' + LIssue.Message);
+    for LId in F1Topics do
+      Check(LProject.FindTopic(LId) <> nil, 'help ' + ALanguage + ' has the topic ' + LId);
+    for LIndex := 0 to LProject.TopicCount - 1 do
+    begin
+      LAnchors := '';
+      LDocument := LProject.ParseTopic(LProject[LIndex]);
+      if LDocument <> nil then
+        try
+          LDocument.Walk(
+            procedure(const ANode: TCWSHelpNode; var AContinue: Boolean)
+            begin
+              if ANode is TCWSHelpHeading then
+                // the title has another anchor in every language
+                if TCWSHelpHeading(ANode).Level > 1 then
+                  LAnchors := LAnchors + '#' + TCWSHelpHeading(ANode).AnchorId;
+            end);
+        finally
+          LDocument.Free;
+        end;
+      Result := Result + LProject[LIndex].Id + LAnchors + ' ';
+    end;
+  finally
+    LProject.Free;
+  end;
+end;
+
+procedure TestHelp;
+begin
+  CheckText(HelpOutline('pl'), HelpOutline('en'), 'same topics and anchors in both languages');
+end;
+
 procedure RunAll;
 begin
   TestBuffers;
@@ -1042,16 +1124,19 @@ begin
   TestLinks;
   TestLinkedTopics;
   TestSampleLinks;
+  TestSettingsLanguage;
+  TestHelp;
 end;
 
 begin
   ReportMemoryLeaksOnShutdown := True;
-  if ParamCount <> 1 then
+  if ParamCount <> 2 then
   begin
-    Writeln('Usage: CWSHelpEditorTests <folder of the sample content>');
+    Writeln('Usage: CWSHelpEditorTests <folder of the sample content> <folder of the help>');
     Halt(255);
   end;
   GSamples := TPath.GetFullPath(ParamStr(1));
+  GHelp := TPath.GetFullPath(ParamStr(2));
   GRoot := TPath.Combine(TPath.GetTempPath, 'CWSHelpEditorTests-' + TPath.GetGUIDFileName);
   TDirectory.CreateDirectory(GRoot);
   try

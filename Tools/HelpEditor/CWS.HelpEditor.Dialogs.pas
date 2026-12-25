@@ -26,7 +26,7 @@ function CWSHelpDialogOpen: Boolean;
 implementation
 
 uses
-  System.SysUtils, System.Classes, CWSFMX.WinUI.TextBox;
+  System.SysUtils, System.Classes, CWSFMX.WinUI.TextBox, CWS.Help.Fmx.WinUI.EditMenu;
 
 var
   GOpen: Boolean;
@@ -104,6 +104,7 @@ begin
   FBox := TCWSFMXTextBox.Create(Self);
   FBox.OnChangeTracking := BoxChange;
   ContentControl := FBox;
+  TCWSHelpEditMenu.Attach(FBox);
   PrimaryButtonText := 'OK';
   CloseButtonText := 'Cancel';
   DefaultButton := cdbPrimary;

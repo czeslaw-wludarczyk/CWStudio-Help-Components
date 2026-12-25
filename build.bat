@@ -10,7 +10,8 @@ rem   fmx        CWSHelpFmx and dclCWSHelpFmx packages, FmxDemo, the FMX units f
 rem              and macOS ARM64 (compiled only)
 rem   fmxwinui   CWSHelpFmxWinUI package, FmxWinUIDemo, its unit for macOS ARM64 (compiled
 rem              only)                                        (needs CWSFMX_LIB)
-rem   editor     the tests of the help editor and their run, the help editor
+rem   editor     the tests of the help editor and their run, its built-in help
+rem              (Tools\HelpEditor\MakeHelp.ps1) and the help editor
 rem                                                           (the editor needs CWSFMX_LIB)
 rem   all        everything in this order (default); stops at the first failure
 rem   32, 64     only Win32 or only Win64 (default: both)
@@ -159,7 +160,7 @@ set NS=-NSSystem;Winapi;System.Win;Data
 set OUT=%ROOT%build\Editor
 for %%B in (%BITLIST%) do (
   call :program %%B "%OUT%\Win%%B" \testobj Tools\HelpEditor CWSHelpEditorTests "%SRC%\Core" -DDEBUG || exit /b 1
-  "%OUT%\Win%%B\CWSHelpEditorTests.exe" "%ROOT%Samples\Content" || exit /b 1
+  "%OUT%\Win%%B\CWSHelpEditorTests.exe" "%ROOT%Samples\Content" "%ROOT%Tools\HelpEditor\Help" || exit /b 1
 )
 if not exist "%CWSFMX_LIB%\Source\CWSFMX.WinUI.Form.pas" (
   echo NOTE: CWStudio FMX Components Library not found in "%CWSFMX_LIB%".
@@ -167,6 +168,7 @@ if not exist "%CWSFMX_LIB%\Source\CWSFMX.WinUI.Form.pas" (
   set SKIPPED=%SKIPPED% editor
   exit /b 0
 )
+powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%Tools\HelpEditor\MakeHelp.ps1" || exit /b 1
 for %%B in (%BITLIST%) do (
   call :program %%B "%OUT%\Win%%B" \obj Tools\HelpEditor CWSHelpEditor "%SRC%\Core;%SRC%\Fmx;%SRC%\Fmx\WinUI;%CWSFMX_LIB%\Source" -DDEBUG || exit /b 1
 )

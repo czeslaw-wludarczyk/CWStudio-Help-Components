@@ -9,6 +9,9 @@ unit CWS.Help.Fmx.WinUI;
     TCWSHelpWinUISkin.Attach(HelpViewer);      // a viewer without container
     TCWSHelpWinUISkin.Attach(HelpManager);     // the F1 window
 
+  The edit fields of the container get the context menu of
+  CWS.Help.Fmx.WinUI.EditMenu, which follows the theme.
+
   The skin belongs to the control it was attached to and is freed with it;
   nothing has to be stored. A second Attach returns the existing skin.
 
@@ -134,7 +137,7 @@ uses
   FMX.Forms, FMX.Platform,
   CWSFMX.WinUI.Graphics, CWSFMX.WinUI.Animator, CWSFMX.WinUI.Form,
   CWS.Help.Core.Types, CWS.Help.Core.Document,
-  CWS.Help.Fmx.WinUI.Chrome, CWS.Help.Fmx.WinUI.HelpForm;
+  CWS.Help.Fmx.WinUI.Chrome, CWS.Help.Fmx.WinUI.EditMenu, CWS.Help.Fmx.WinUI.HelpForm;
 
 const
   PxToPt = 72 / 96;
@@ -353,6 +356,7 @@ begin
       FContainer.ScrollBarsClass := TCWSHelpWinUIScrollBars;
       FContainer.ChromePainterClass := TCWSHelpWinUIChromePainter;
       FViewer := FContainer.Viewer;
+      TCWSHelpEditMenu.Attach(FContainer); // the FMX menu of its edits is always light
     end
     else
     begin

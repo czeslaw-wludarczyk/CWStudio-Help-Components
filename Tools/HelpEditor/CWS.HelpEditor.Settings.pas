@@ -20,6 +20,8 @@ type
     Bounds: TRect;
     TreeWidth: Integer;
     PropertiesHeight: Integer;
+    /// Language of the built-in help: 'en', 'pl' or '' = that of Windows.
+    Language: string;
     /// Part of editor and preview that belongs to the preview, in percent.
     PreviewPercent: Integer;
     /// <summary>AFileName = '': the settings file of the current user.</summary>
@@ -44,6 +46,7 @@ const
   MaxRecent = 8;
   WindowSection = 'Window';
   RecentSection = 'Recent';
+  HelpSection = 'Help';
 
 constructor TCWSHelpEditorSettings.Create(const AFileName: string);
 begin
@@ -76,6 +79,9 @@ begin
   LIni := TMemIniFile.Create(FFileName, TEncoding.UTF8);
   try
     WordWrap := LIni.ReadBool('Editor', 'WordWrap', WordWrap);
+    Language := LowerCase(LIni.ReadString(HelpSection, 'Language', ''));
+    if (Language <> 'en') and (Language <> 'pl') then
+      Language := '';
     Maximized := LIni.ReadBool(WindowSection, 'Maximized', Maximized);
     Bounds.Left := LIni.ReadInteger(WindowSection, 'Left', 0);
     Bounds.Top := LIni.ReadInteger(WindowSection, 'Top', 0);
@@ -108,6 +114,7 @@ begin
     LIni := TMemIniFile.Create(FFileName, TEncoding.UTF8);
     try
       LIni.WriteBool('Editor', 'WordWrap', WordWrap);
+      LIni.WriteString(HelpSection, 'Language', Language);
       LIni.WriteBool(WindowSection, 'Maximized', Maximized);
       LIni.WriteInteger(WindowSection, 'Left', Bounds.Left);
       LIni.WriteInteger(WindowSection, 'Top', Bounds.Top);

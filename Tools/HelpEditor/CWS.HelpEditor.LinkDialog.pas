@@ -42,7 +42,7 @@ implementation
 
 uses
   System.SysUtils, System.Math,
-  CWS.HelpEditor.Dialogs;
+  CWS.Help.Fmx.WinUI.EditMenu, CWS.HelpEditor.Dialogs;
 
 class function TLinkDialog.Pick(AForm: TCommonCustomForm; AModel: TCWSHelpEditorModel;
   out ACaption, ATarget: string): Boolean;
@@ -74,6 +74,7 @@ procedure TLinkDialog.FormCreate(Sender: TObject);
 begin
   FShown := TList<TCWSHelpTopic>.Create;
   FHeadings := TStringList.Create;
+  TCWSHelpEditMenu.Attach(Self);
 end;
 
 procedure TLinkDialog.FormDestroy(Sender: TObject);
