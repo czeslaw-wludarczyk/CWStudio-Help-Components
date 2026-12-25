@@ -9,27 +9,35 @@
   2. Builds the runtime and design-time packages for Win32 and Win64 with msbuild.
      CWSHelpVclFluent and CWSHelpFmxWinUI need the packages of the CWStudio component
      libraries; each one is skipped, with a note, when its library is not installed.
-  3. Backs up the affected registry keys to a timestamped .reg file.
-  4. Registers the design-time packages (Known Packages and Known Packages x64).
-  5. Adds the library paths (Search Path or Debug DCU Path, Browsing Path) for Win32 and
+  3. Builds the help editor, Tools\CWSHelpEditor.exe: for Win64, or for Win32 when that is not
+     possible. It needs the CWStudio FMX Components Library on the Search Path of the IDE and is
+     skipped, with a note, when the library is not there or the build fails.
+  4. Backs up the affected registry keys to a timestamped .reg file.
+  5. Registers the design-time packages (Known Packages and Known Packages x64).
+  6. Adds the library paths (Search Path or Debug DCU Path, Browsing Path) for Win32 and
      Win64 and removes entries left by a previous install from another location.
+  7. Adds the help editor to the Tools menu of the IDE (Tools > CWS Help Editor). An entry that you
+     pointed to another copy of the editor stays as it is.
 
   -Uninstall removes exactly the registry entries this script writes.
-  BPL, DCP and DCU files are not deleted.
+  BPL, DCP and DCU files and the help editor are not deleted.
 
 .PARAMETER Uninstall
-  Remove the Known Packages entries and the library paths added by this script.
+  Remove the Known Packages entries, the library paths and the Tools menu entry added by this script.
 .PARAMETER SkipBuild
-  Do not build; only change the registry (BPL and DCU files must already exist).
+  Do not build; only change the registry (BPL and DCU files must already exist; the help editor is
+  added to the Tools menu when it exists).
 .PARAMETER Config
   Release (default) or Debug. Release DCUs go to Search Path, Debug DCUs to Debug DCU Path.
+  The help editor is always built as Release.
 .PARAMETER BdsVersion
   RAD Studio registry version, for example 37.0. Default: 37.0 if installed, else the newest installed.
 .PARAMETER RegistryProfile
   Registry profile of the IDE, the name given to "bds.exe -r". Default: BDS, the normal one.
 .PARAMETER OutputDir
   Write the packages to <OutputDir>\Bpl and <OutputDir>\Dcp (Win64: in a subfolder) instead of the
-  package folders set in the IDE options. The IDE does not know these folders: for tests.
+  package folders set in the IDE options, and the help editor to <OutputDir>\Tools instead of the
+  Tools folder of the repository. The IDE does not know the package folders: for tests.
 .PARAMETER BackupDir
   Folder for the registry backup (default: %LOCALAPPDATA%\CWStudio\Help-Installer\Backup).
 #>
@@ -62,6 +70,10 @@ $Packages = @(
 $DesignProjects = @($Packages | Where-Object { $_.Design } | ForEach-Object { $_.Name })
 $SourceFolders = @('Core', 'Vcl', 'Vcl\Fluent', 'Fmx', 'Fmx\WinUI')
 $GroupProject = 'CWSHelpComponents.groupproj'
+$EditorProject = 'Tools\HelpEditor\CWSHelpEditor.dproj'
+$EditorExeName = 'CWSHelpEditor.exe'
+$EditorLibrary = 'CWStudio FMX Components Library'
+$ToolName = 'CWS Help Editor'   # in the Tools menu
 $MarkerRoot = 'Software\CWStudio\HelpComponents'
 $MarkerKey = $MarkerRoot
 if ($RegistryProfile -ine 'BDS') { $MarkerKey = "$MarkerRoot\$RegistryProfile" }
@@ -201,11 +213,16 @@ function Get-LibraryValue([string]$pl, [string]$name) {
     try { [string]$k.GetValue($name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $k.Close() }
 }
 
+$outputBase = $null
+if ($OutputDir) {
+    $outputBase = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir).TrimEnd('\')
+}
+
 # $kind: Bpl or Dcp
 function Get-PackageDir([string]$pl, [string]$kind) {
     $base = $commonDir
-    if ($OutputDir) {
-        $base = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir).TrimEnd('\')
+    if ($outputBase) {
+        $base = $outputBase
     } else {
         $value = if ($kind -eq 'Bpl') { 'Package DPL Output' } else { 'Package DCP Output' }
         $dir = Expand-IdePath (Get-LibraryValue $pl $value) $pl
@@ -215,13 +232,30 @@ function Get-PackageDir([string]$pl, [string]$kind) {
     return "$base\$kind\$pl"
 }
 
+# First folder of the list that contains the file.
+function Find-DirWith([string]$file, [string[]]$dirs) {
+    foreach ($d in $dirs) {
+        if ($d -and $d -notmatch '[$"<>|*?]' -and [IO.File]::Exists("$d\$file")) { return $d }
+    }
+    return $null
+}
+
+function Get-SearchDirs([string]$pl) {
+    (Get-LibraryValue $pl 'Search Path') -split ';' | Where-Object { $_.Trim() } |
+        ForEach-Object { (Expand-IdePath $_.Trim() $pl).TrimEnd('\') }
+}
+
 # Folder with <package>.dcp: the package folder of the IDE, else an entry of its Search Path.
 function Find-DcpDir([string]$package, [string]$pl) {
-    $dirs = @((Get-PackageDir $pl 'Dcp'))
-    $dirs += (Get-LibraryValue $pl 'Search Path') -split ';' | Where-Object { $_.Trim() } |
-        ForEach-Object { (Expand-IdePath $_.Trim() $pl).TrimEnd('\') }
-    foreach ($d in $dirs) {
-        if ($d -notmatch '[$"<>|*?]' -and [IO.File]::Exists("$d\$package.dcp")) { return $d }
+    Find-DirWith "$package.dcp" (@((Get-PackageDir $pl 'Dcp')) + @(Get-SearchDirs $pl))
+}
+
+# Entry of the Search Path with the units of the FMX library: compiled ones, else the sources.
+function Find-EditorLibDir([string]$pl) {
+    $dirs = @(Get-SearchDirs $pl)
+    foreach ($ext in 'dcu', 'pas') {
+        $dir = Find-DirWith "CWSFMX.WinUI.Form.$ext" $dirs
+        if ($dir) { return $dir }
     }
     return $null
 }
@@ -274,32 +308,33 @@ function Test-OtherCopy([string]$norm, [string]$name) {
 }
 
 $current = Get-LibPaths $RepoRoot
-$previousRoot = $null
+$previousRoot = $null; $previousEditor = $null
 $mk = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$MarkerKey\$BdsVersion")
-if ($mk) { $previousRoot = $mk.GetValue('RepoRoot', $null); $mk.Close() }
+if ($mk) {
+    $previousRoot = $mk.GetValue('RepoRoot', $null)
+    $previousEditor = $mk.GetValue('EditorPath', $null)   # what the last install put into the Tools menu
+    $mk.Close()
+}
 $previous = $null
 if ($previousRoot) { $previous = Get-LibPaths ([string]$previousRoot) }
 
+$editorDir = if ($outputBase) { "$outputBase\Tools" } else { "$RepoRoot\Tools" }
+$editorExe = "$editorDir\$EditorExeName"
+$ownEditors = @($editorExe, "$RepoRoot\Tools\$EditorExeName")
+if ($previousRoot) { $ownEditors += ([string]$previousRoot).TrimEnd('\') + "\Tools\$EditorExeName" }
+if ($previousEditor) { $ownEditors += [string]$previousEditor }
+
 # ---------------------------------------------------------------- 2. build
-function Invoke-Build([hashtable]$package, [string]$platform, [string]$needsDir) {
-    $proj = $package.Name
-    $name = "$proj $platform $Config"
-    $log  = Join-Path $env:TEMP ("cwshelp-build-{0}-{1}-{2}.log" -f $proj, $platform, $Config)
-    $dcp  = Get-PackageDir $platform 'Dcp'
-    $search = $dcp
-    if ($needsDir -and $needsDir -ine $dcp) { $search += "%3B$needsDir" }   # an escaped ';'
-    # Only the folders of Delphi instead of the whole library path of the IDE: CWStudio_ComponentsRT has
-    # {$IMPLICITBUILD ON}, the compiler would build it again and replace its installed files when its
-    # source folder is on the library path.
-    $lib = "$BdsRoot\lib\$platform"
+# Runs msbuild in the folder of the project; $true when it succeeded.
+function Invoke-MsBuild([string]$folder, [string]$proj, [string]$platform, [string]$cfg, [string[]]$options) {
+    $name = "$proj $platform $cfg"
+    $log  = Join-Path $env:TEMP ("cwshelp-build-{0}-{1}-{2}.log" -f $proj, $platform, $cfg)
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    Push-Location (Join-Path $RepoRoot 'Packages')
+    Push-Location -LiteralPath $folder
     $ErrorActionPreference = 'Continue'
     try {
-        & msbuild.exe "$proj.dproj" /t:Build "/p:Config=$Config" "/p:Platform=$platform" `
-            "/p:DCC_BplOutput=$(Get-PackageDir $platform 'Bpl')" "/p:DCC_DcpOutput=$dcp" `
-            "/p:DCC_UnitSearchPath=$search" "/p:DelphiLibraryPath=$lib\release" `
-            "/p:DelphiDebugDCUPath=$lib\debug" /v:minimal /nologo 2>&1 |
+        & msbuild.exe "$proj.dproj" /t:Build "/p:Config=$cfg" "/p:Platform=$platform" `
+            $options /v:minimal /nologo 2>&1 |
             Out-File -FilePath $log -Encoding utf8
         $code = $LASTEXITCODE
     } finally { $ErrorActionPreference = 'Stop'; Pop-Location }
@@ -312,9 +347,59 @@ function Invoke-Build([hashtable]$package, [string]$platform, [string]$needsDir)
     Write-Host ("[{0}] {1}: {2} warning(s), {3} error(s), {4:N1}s  (log: {5})" -f $state, $name, $warn, $err, $sw.Elapsed.TotalSeconds, $log) -ForegroundColor $color
     if ($code -ne 0) {
         $lines | Where-Object { $_ -match 'error' } | Select-Object -First 15 | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
-        if (-not $package.Needs) { Fail "Build failed: $name" }
     }
     return ($code -eq 0)
+}
+
+function Invoke-Build([hashtable]$package, [string]$platform, [string]$needsDir) {
+    $dcp  = Get-PackageDir $platform 'Dcp'
+    $search = $dcp
+    if ($needsDir -and $needsDir -ine $dcp) { $search += "%3B$needsDir" }   # an escaped ';'
+    # Only the folders of Delphi instead of the whole library path of the IDE: CWStudio_ComponentsRT has
+    # {$IMPLICITBUILD ON}, the compiler would build it again and replace its installed files when its
+    # source folder is on the library path.
+    $lib = "$BdsRoot\lib\$platform"
+    $ok = Invoke-MsBuild "$RepoRoot\Packages" $package.Name $platform $Config @(
+        "/p:DCC_BplOutput=$(Get-PackageDir $platform 'Bpl')", "/p:DCC_DcpOutput=$dcp",
+        "/p:DCC_UnitSearchPath=$search", "/p:DelphiLibraryPath=$lib\release",
+        "/p:DelphiDebugDCUPath=$lib\debug")
+    if (-not $ok -and -not $package.Needs) { Fail "Build failed: $($package.Name) $platform $Config" }
+    return $ok
+}
+
+# Can the exe be replaced? Not while it runs.
+function Test-Writable([string]$file) {
+    if (-not [IO.File]::Exists($file)) { return $true }
+    try { [IO.File]::Open($file, 'Open', 'ReadWrite', 'None').Close(); return $true } catch { return $false }
+}
+
+# Builds the help editor for the first platform that works. Returns nothing, or why it was not built.
+function Build-Editor {
+    if (-not [IO.File]::Exists("$RepoRoot\$EditorProject")) { return "$EditorProject not found" }
+    if (-not (Test-Writable $editorExe)) {
+        return "$editorExe is running or locked. Close it and run the installer again."
+    }
+    $tried = @()
+    foreach ($pl in 'Win64', 'Win32') {
+        $libDir = Find-EditorLibDir $pl
+        if (-not $libDir) {
+            Write-Host "[SKIPPED] CWSHelpEditor $pl : the $EditorLibrary is not on the Search Path for $pl" -ForegroundColor Yellow
+            $tried += "$pl : needs the $EditorLibrary, which is not on the Search Path of the IDE for this platform"
+            continue
+        }
+        # as for the packages, only the folders of Delphi and the one of the library
+        $lib = "$BdsRoot\lib\$pl"
+        $start = Get-Date
+        $ok = Invoke-MsBuild (Split-Path "$RepoRoot\$EditorProject") 'CWSHelpEditor' $pl 'Release' @(
+            "/p:DCC_ExeOutput=$editorDir", "/p:DelphiLibraryPath=$lib\release%3B$libDir",
+            "/p:DelphiDebugDCUPath=$lib\debug")
+        if ($ok -and [IO.File]::Exists($editorExe) -and [IO.File]::GetLastWriteTime($editorExe) -ge $start.AddSeconds(-2)) {
+            Write-Host "  $editorExe"
+            return
+        }
+        $tried += "$pl : the build FAILED with the installed $EditorLibrary (see the log above)"
+    }
+    return ($tried -join '; ')
 }
 
 $notBuilt = @()
@@ -340,6 +425,19 @@ if (-not $Uninstall -and -not $SkipBuild) {
                 $notBuilt += "$($package.Name) $pl : the build FAILED with the installed $($package.Library) (see the log above)"
             }
         }
+    }
+
+    # ------------------------------------------------------------ 3. help editor
+    Write-Step 'Building the help editor (Release)'
+    New-Item -ItemType Directory -Force -Path $editorDir | Out-Null
+    $why = Build-Editor
+    if ($why) {
+        $note = "CWSHelpEditor (help editor) $why"
+        if ([IO.File]::Exists($editorExe)) {
+            $note += "`r`n    The exe of an earlier build ({0:yyyy-MM-dd HH:mm}) was kept: {1}" -f [IO.File]::GetLastWriteTime($editorExe), $editorExe
+        }
+        Write-Host "[NOT BUILT] $note" -ForegroundColor Yellow
+        $notBuilt += $note
     }
 }
 
@@ -380,14 +478,16 @@ if (-not (Test-Key $knownMap['Win64'])) {
     $knownMap.Remove('Win64')
 }
 
-# ---------------------------------------------------------------- 3. registry backup
+# ---------------------------------------------------------------- 4. registry backup
 Write-Step 'Backing up registry'
 if (-not $BackupDir) { $BackupDir = Join-Path $env:LOCALAPPDATA 'CWStudio\Help-Installer\Backup' }
 New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
 $stamp  = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backup = Join-Path $BackupDir "$RegistryProfile-$BdsVersion-registry-$stamp.reg"
 $merged = @()
-foreach ($sub in @('Library') + @($knownMap.Values)) {
+$backupKeys = @('Library') + @($knownMap.Values)
+if (Test-Key 'Transfer') { $backupKeys += 'Transfer' }
+foreach ($sub in $backupKeys) {
     $tmp = Join-Path $env:TEMP "cwshelp-reg-$stamp-$PID.reg"
     & reg.exe export "HKCU\$BdsKey\$sub" $tmp /y | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail "reg export failed for HKCU\$BdsKey\$sub (start the IDE once so that the key exists)." }
@@ -441,6 +541,95 @@ function Edit-PathList([string]$pl, [string]$name, [string[]]$add, [string[]]$re
     } finally { $key.Close() }
 }
 
+# ---------------------------------------------------------------- Tools menu
+# Transfer has one subkey per entry of the Tools menu, and in the value Order their names, separated by
+# ';'. The 32-bit and the 64-bit IDE share it.
+
+# Adds $ToolName to the end of Order or removes it; all other names stay as they are. $true when changed.
+function Edit-ToolOrder([bool]$add) {
+    $key = Open-Key 'Transfer'
+    try {
+        $kind = [Microsoft.Win32.RegistryValueKind]::String
+        if ($key.GetValueNames() -contains 'Order') { $kind = $key.GetValueKind('Order') }
+        $cur = [string]$key.GetValue('Order', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $names = New-Object Collections.Generic.List[string]
+        if ($cur -ne '') { $names.AddRange([string[]]$cur.Split(';')) }
+        if ($add) {
+            if ($names -contains $ToolName) { return $false }
+            $at = $names.Count
+            if ($at -gt 0 -and $names[$at - 1] -eq '') { $at-- }
+            $names.Insert($at, $ToolName)
+        } elseif ($names.RemoveAll({ param($n) $n -ieq $ToolName }) -eq 0) { return $false }
+        $key.SetValue('Order', ($names -join ';'), $kind)
+        return $true
+    } finally { $key.Close() }
+}
+
+# Whom does our menu entry belong to? None: there is no entry; Own: it starts the editor of this or the
+# previous install; Broken: its file is missing; User: it was pointed to another file.
+function Get-ToolState {
+    $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$BdsKey\Transfer\$ToolName")
+    if (-not $k) { return @{ State = 'None'; Path = '' } }
+    try { $path = [string]$k.GetValue('Path', '') } finally { $k.Close() }
+    $full = [Environment]::ExpandEnvironmentVariables((Expand-IdePath $path.Trim().Trim('"') 'Win32'))
+    $state = 'User'
+    if ($ownEditors -contains $full) { $state = 'Own' }
+    # a path that cannot be checked (a macro, a relative path) is left to the user
+    elseif ($full -eq '' -or ($full -match '^([a-z]:\\|\\\\)' -and -not [IO.File]::Exists($full))) { $state = 'Broken' }
+    return @{ State = $state; Path = $path; IsCurrent = ($full -ieq $editorExe) }
+}
+
+# Adds or repairs the entry. $true when the menu has one that works.
+function Add-Tool {
+    if (-not (Test-Key 'Transfer')) {
+        Write-Host '  No key "Transfer": start the IDE once, close it and run the installer again to add the help editor to the Tools menu.' -ForegroundColor Yellow
+        return $false
+    }
+    $tool = Get-ToolState
+    if ($tool.State -eq 'User') {
+        Write-Host "  [=] $ToolName : left as it is, it was changed to $($tool.Path)"
+        return $true
+    }
+    if (-not [IO.File]::Exists($editorExe)) {
+        Write-Host "  $editorExe not found: the Tools menu was not changed." -ForegroundColor Yellow
+        return $false
+    }
+    $changed = $false
+    if (-not $tool.IsCurrent) {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$BdsKey\Transfer\$ToolName")
+        try {
+            $names = $key.GetValueNames()
+            $key.SetValue('Path', $editorExe, [Microsoft.Win32.RegistryValueKind]::String)
+            $key.SetValue('WorkingDir', $editorDir, [Microsoft.Win32.RegistryValueKind]::String)
+            if ($names -notcontains 'Title') { $key.SetValue('Title', $ToolName, [Microsoft.Win32.RegistryValueKind]::String) }
+            if ($names -notcontains 'Params') { $key.SetValue('Params', '', [Microsoft.Win32.RegistryValueKind]::String) }
+        } finally { $key.Close() }
+        if ($tool.Path) { Write-Host "  [-] Tools menu : $($tool.Path)" -ForegroundColor Yellow }
+        $changed = $true
+    }
+    if (Edit-ToolOrder $true) { $changed = $true }
+    if ($changed) { Write-Host "  [+] Tools menu : $ToolName = $editorExe" -ForegroundColor Green }
+    else { Write-Host "  [=] Tools menu : already present ($ToolName = $editorExe)" }
+    $script:toolPath = $editorExe
+    return $true
+}
+
+function Remove-Tool {
+    if (-not (Test-Key 'Transfer')) { Write-Host '  [=] Tools menu : no entries'; return }
+    $tool = Get-ToolState
+    if ($tool.State -eq 'User') {
+        Write-Host "  [=] $ToolName : left in place, it was changed to $($tool.Path). Remove it in Tools > Configure Tools." -ForegroundColor Yellow
+        return
+    }
+    $changed = Edit-ToolOrder $false
+    if ($tool.State -ne 'None') {
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree("$BdsKey\Transfer\$ToolName", $false)
+        $changed = $true
+    }
+    if ($changed) { Write-Host "  [-] Tools menu : $ToolName" -ForegroundColor Yellow }
+    else { Write-Host "  [=] Tools menu : $ToolName is not there" }
+}
+
 function Get-DesignPattern([string]$design) { '(?i)\\' + [regex]::Escape($design) + '\d*\.bpl$' }
 
 # ---------------------------------------------------------------- Uninstall
@@ -465,6 +654,8 @@ if ($Uninstall) {
             Edit-PathList $pl $name @() $rem $false
         }
     }
+    Write-Step 'Removing the help editor from the Tools menu'
+    Remove-Tool
     # our marker, and its parent keys when nothing else is left in them
     $hkcu = [Microsoft.Win32.Registry]::CurrentUser
     $hkcu.DeleteSubKeyTree("$MarkerKey\$BdsVersion", $false)
@@ -478,11 +669,12 @@ if ($Uninstall) {
     }
     Write-Host ''
     Write-Host 'Uninstalled. BPL, DCP and DCU files were left in place.' -ForegroundColor Green
+    if ([IO.File]::Exists($editorExe)) { Write-Host "The help editor was left in place too: $editorExe" }
     Write-Host "Registry backup: $backup"
     exit 0
 }
 
-# ---------------------------------------------------------------- 4. Known Packages
+# ---------------------------------------------------------------- 5. Known Packages
 Write-Step 'Registering design-time packages'
 foreach ($pl in $knownMap.Keys) {
     $sub = $knownMap[$pl]
@@ -508,7 +700,7 @@ foreach ($pl in $knownMap.Keys) {
     } finally { $key.Close() }
 }
 
-# ---------------------------------------------------------------- 5. library paths
+# ---------------------------------------------------------------- 6. library paths
 Write-Step 'Updating library paths'
 # the list of the other configuration is left alone
 $dcuList = if ($Config -eq 'Release') { 'Search Path' } else { 'Debug DCU Path' }
@@ -519,18 +711,25 @@ foreach ($pl in $Platforms) {
     }
 }
 
-# remember where the paths point to, so that a later install from another folder can clean up
+# ---------------------------------------------------------------- 7. Tools menu
+Write-Step 'Adding the help editor to the Tools menu'
+$toolPath = $null
+$hasTool = Add-Tool
+
+# remember where the entries point to, so that a later install from another folder can clean up
 $mk = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$MarkerKey\$BdsVersion")
 $mk.SetValue('RepoRoot', $RepoRoot, [Microsoft.Win32.RegistryValueKind]::String)
+if ($toolPath) { $mk.SetValue('EditorPath', $toolPath, [Microsoft.Win32.RegistryValueKind]::String) }
 $mk.Close()
 
 if ($notBuilt.Count -gt 0) {
     Write-Host ''
-    Write-Host 'Optional packages that were not built:' -ForegroundColor Yellow
+    Write-Host 'Optional parts that were not built:' -ForegroundColor Yellow
     $notBuilt | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
-    Write-Host '  Everything else works without them. Install the library for the platform and run the installer again to add them.' -ForegroundColor Yellow
+    Write-Host '  Everything else works without them. To add them, do what is said above (a missing library: install it for the platform) and run the installer again.' -ForegroundColor Yellow
 }
 Write-Host ''
 Write-Host 'Installed. Start RAD Studio (32-bit and 64-bit IDE); the components are on the palette page "CWS Help".' -ForegroundColor Green
+if ($hasTool) { Write-Host "The help editor is in the menu Tools > $ToolName." -ForegroundColor Green }
 Write-Host "Registry backup: $backup"
 exit 0

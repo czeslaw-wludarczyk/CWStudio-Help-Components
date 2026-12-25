@@ -33,8 +33,9 @@ Source\Design\Res Palette icons of both design packages (`MakeIcons.ps1` draws t
 Packages         CWSHelpCore / CWSHelpVcl / CWSHelpFmx / CWSHelpVclFluent / CWSHelpFmxWinUI (runtime), dclCWSHelpVcl / dclCWSHelpFmx (design-time)
 Tests            console test runner for the Core (CWSHelpCoreTests.dpr, no DUnitX)
 Samples          Content\ (sample help project), HelpPack.zip (generated), VclDemo\, VclFluentDemo\, FmxDemo\, FmxWinUIDemo\
-CWSHelpComponents.groupproj  all packages for the IDE
-Install.bat      builds the packages and installs them into RAD Studio (Install.ps1)
+Tools\HelpEditor the help editor (FMX, needs the CWStudio FMX Components Library); its Release exe goes to Tools\
+CWSHelpComponents.groupproj  all packages and the help editor for the IDE
+Install.bat      builds the packages and the help editor and installs them into RAD Studio (Install.ps1)
 build.bat        builds, demos, tests and the help editor for developers; output goes to build\
 ```
 
@@ -49,24 +50,26 @@ Run `Install.bat`. It
 1. finds RAD Studio in the registry and stops if the IDE is running,
 2. builds all packages for Win32 and Win64 (DCUs go to `Lib\<platform>\Release`, BPL and DCP files to
    the package folders set in the IDE options),
-3. saves a `.reg` backup of the keys it changes (`%LOCALAPPDATA%\CWStudio\Help-Installer\Backup`),
-4. registers `dclCWSHelpVcl` and `dclCWSHelpFmx` in the 32-bit and the 64-bit IDE,
-5. adds `Lib\$(Platform)\Release` to the library **Search Path** and the source folders to the
-   **Browsing Path**, for Win32 and Win64. All other entries stay as they are.
+3. builds the help editor, `Tools\CWSHelpEditor.exe` (Win64, or Win32 when that is not possible),
+4. saves a `.reg` backup of the keys it changes (`%LOCALAPPDATA%\CWStudio\Help-Installer\Backup`),
+5. registers `dclCWSHelpVcl` and `dclCWSHelpFmx` in the 32-bit and the 64-bit IDE,
+6. adds `Lib\$(Platform)\Release` to the library **Search Path** and the source folders to the
+   **Browsing Path**, for Win32 and Win64. All other entries stay as they are,
+7. adds the help editor to the **Tools** menu of the IDE.
 
-The components are on the palette page **CWS Help**. Running it again changes nothing. After moving the
-repository run it again: the old paths are replaced. Remove everything with `Install.bat -Uninstall`
-(the files stay).
+The components are on the palette page **CWS Help**, the help editor is in **Tools > CWS Help
+Editor**. Running it again changes nothing. After moving the repository run it again: the old paths are
+replaced. Remove everything with `Install.bat -Uninstall` (the files stay, also `Tools\CWSHelpEditor.exe`).
 
 | Option | Effect |
 |---|---|
-| `-Uninstall` | removes the registered packages and the paths |
-| `-SkipBuild` | changes only the registry; the packages must have been built |
-| `-Config Debug` | builds Debug; the DCUs go to `Lib\<platform>\Debug`, which is added to **Debug DCU Path** instead of the Search Path |
+| `-Uninstall` | removes the registered packages, the paths and the Tools menu entry |
+| `-SkipBuild` | changes only the registry; the packages must have been built, the help editor is added to the Tools menu when its exe exists |
+| `-Config Debug` | builds Debug; the DCUs go to `Lib\<platform>\Debug`, which is added to **Debug DCU Path** instead of the Search Path. The help editor is always built as Release |
 | `-BdsVersion 37.0` | RAD Studio version (default: 37.0, otherwise the newest installed) |
 | `-BackupDir folder` | folder for the registry backup |
 | `-RegistryProfile name` | the registry profile of `bds.exe -r name` instead of the normal one |
-| `-OutputDir folder` | BPL and DCP files go to this folder (for tests, the IDE does not know it) |
+| `-OutputDir folder` | BPL and DCP files go to this folder, the help editor to its subfolder `Tools` (for tests, the IDE does not know the package folders) |
 
 The two packages with another look need the packages of another library:
 
@@ -80,11 +83,19 @@ Search Path), the installer skips only that package for that platform and says s
 and run `Install.bat` again to add it. `CWStudio_ComponentsRT` must have been built for Win64 too to get
 the Fluent look for Win64.
 
+The help editor needs the CWStudio FMX Components Library too: its `Lib` folder must be on the Search Path
+of the IDE. Without the library, or when the build fails, the installer says so and installs everything
+else. Close the editor before you run the installer: a running exe cannot be replaced and is kept.
+
+The menu entry can be changed in **Tools > Configure Tools**. When you point it to your own copy of the
+editor, the installer and `-Uninstall` leave it alone as long as that file exists. When the IDE has never
+been started there is no list of tools yet: start it once, close it and run `Install.bat` again.
+
 ### By hand: CWSHelpComponents.groupproj
 
 1. Open `CWSHelpComponents.groupproj` in the IDE. **Without one of the two libraries** first remove
-   `CWSHelpVclFluent` and/or `CWSHelpFmxWinUI` from the group (right click > **Remove Project**) and do not
-   save the group: nothing else needs them.
+   `CWSHelpVclFluent` and/or `CWSHelpFmxWinUI` and `CWSHelpEditor` from the group (right click >
+   **Remove Project**) and do not save the group: nothing else needs them.
 2. Choose the **Release** configuration and build all projects for Windows 32-bit, then for Windows 64-bit.
 3. Right click `dclCWSHelpVcl` > **Install**, then the same with `dclCWSHelpFmx`. The 32-bit IDE installs the
    Win32 package, the 64-bit IDE the Win64 package. Both packages can be installed side by side; the
@@ -882,9 +893,18 @@ expanded under the pointer. Applications that use the library must show the text
 
 `Tools\HelpEditor` is an FMX application (CWStudio FMX Components, WinUI 3 look) for writing help
 projects: contents tree and topic properties on the left, Markdown text in the middle, live
-`TCWSHelpViewer` preview on the right. Build it with `build.bat editor [32|64]` (it also runs
-`CWSHelpEditorTests`) and start `build\Editor\Win64\CWSHelpEditor.exe [folder]`. `CWSFMX_LIB` names
-the folder of the component library; without the library only the tests are built.
+`TCWSHelpViewer` preview on the right. It opens a folder or a `help.json` given
+on the command line.
+
+`Install.bat` builds it as `Tools\CWSHelpEditor.exe` and adds it to the menu of the IDE: **Tools > CWS Help
+Editor**. You can also open `Tools\HelpEditor\CWSHelpEditor.dproj` in the IDE and build it there: the Release
+configuration writes `Tools\CWSHelpEditor.exe`, Debug writes to `Tools\HelpEditor\<platform>\Debug`. The
+exe needs no other files of the repository, so copy it wherever you like and, if you want, change the path
+in **Tools > Configure Tools**.
+
+For work on the editor there is `build.bat editor [32|64]`: it also runs `CWSHelpEditorTests` and writes
+`build\Editor\<platform>\CWSHelpEditor.exe`. `CWSFMX_LIB` names the folder of the component library;
+without the library only the tests are built.
 
 * **New project** creates `help.json` and `index.md` in a folder; **Open** takes any folder with
   Markdown files (`toc.json` is kept, without a project file Save creates `help.json`). Zip files

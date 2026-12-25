@@ -198,6 +198,8 @@ set OBJ=%~2%~3
 if not exist "%OBJ%" mkdir "%OBJ%"
 cd /d "%ROOT%%~4"
 if exist %5.rc (
+  rem a %5.res left by the IDE or msbuild would be linked instead of this one; they write it anew
+  if exist %5.res del /q %5.res
   brcc32 -fo"%OBJ%\%5.res" %5.rc || exit /b 1
 )
 dcc%1 %FLAGS% %NS% %7 -U"%~6" -R"%OBJ%" -N0"%OBJ%" -E"%~2" %5.dpr

@@ -1,6 +1,7 @@
 ﻿<#
 .SYNOPSIS
-  Draws the palette icons of the CWSHelp components and writes CWS.Help.Palette.dcr.
+  Draws the palette icons of the CWSHelp components and the application icon of the help editor, and
+  writes CWS.Help.Palette.dcr and Tools\HelpEditor\CWSHelpEditor.ico.
 
 .DESCRIPTION
   Every size has its own drawing on the pixel grid (16, 24, 32 and 128 pixels). The result is
@@ -10,6 +11,10 @@
       TCLASS16, TCLASS (24), TCLASS32 = BITMAP, TCLASS128_PNG = RCDATA
   The script writes the .dcr itself, because brcc32 does not accept bitmaps with 32 bits. The .rc has the
   same content, for the resource compiler of the Windows SDK (rc /fo CWS.Help.Palette.dcr CWS.Help.Palette.rc).
+
+  The icon of the help editor (Tools\HelpEditor\CWSHelpEditor.ico) has 16, 20, 24, 32, 40, 48, 64 and
+  256 pixels, all bitmaps with 32 bits and an AND mask (brcc32 does not accept a PNG image). 16 to 32 pixels
+  have their own drawings, the bigger ones are one drawing scaled.
 
   The units CWS.Help.Vcl.Reg and CWS.Help.Fmx.Reg link the same .dcr. Keep it so: the class
   names are equal, and with both packages installed the IDE shows the icons of one of them for both.
@@ -117,6 +122,98 @@ $Drawings = [ordered]@{
     }
 }
 
+# ---------------------------------------------------------------- the icon of the help editor
+# The book of the manager with a pencil across its lower right corner.
+$Wood = '#F2D2A0'; $Yellow = '#FFB900'; $Shade = '#E08E00'; $Rubber = '#E8707A'; $Graphite = '#3A2A10'
+
+# Pencil at 45 degrees with the point down left at ($x, $y). $c = edge length of the point (the width of the
+# pencil is $c * 1.41), $d = way from the point to the end, $e = part of it that is the eraser, $lead = size
+# of the lead, $edge = width of the outline. With whole numbers the corners stay on the pixel grid.
+function Add-Pencil([single]$x, [single]$y, [single]$c, [single]$d, [single]$e, [single]$lead, [single]$edge) {
+    $h = $c / 2; $b = $d - $e
+    $outline = @($x, $y, $x, ($y - $c), ($x + $d), ($y - $c - $d), ($x + $c + $d), ($y - $d), ($x + $c), $y)
+    $points = for ($i = 0; $i -lt $outline.Count; $i += 2) { New-Object Drawing.PointF $outline[$i], $outline[$i + 1] }
+    # light rim, which separates the pencil from the book and from dark backgrounds
+    $script:G.DrawPolygon((Get-Pen $Paper (3 * $edge)), [Drawing.PointF[]]$points)
+    Add-Polygon $Wood @($x, $y, $x, ($y - $c), ($x + $c), $y)
+    Add-Polygon $Yellow @($x, ($y - $c), ($x + $b), ($y - $c - $b), ($x + $b + $h), ($y - $b - $h), ($x + $h), ($y - $h))
+    Add-Polygon $Shade @(($x + $h), ($y - $h), ($x + $b + $h), ($y - $b - $h), ($x + $b + $c), ($y - $b), ($x + $c), $y)
+    Add-Polygon $Rubber @(($x + $b), ($y - $c - $b), ($x + $d), ($y - $c - $d), ($x + $c + $d), ($y - $d), ($x + $c + $b), ($y - $b))
+    Add-Polygon $Graphite @($x, $y, $x, ($y - $lead), ($x + $lead), $y)
+    $script:G.DrawPolygon((Get-Pen $Graphite $edge), [Drawing.PointF[]]$points)
+}
+
+# 16 to 32 pixels have their own drawing on the pixel grid, the bigger sizes are the 128 drawing scaled
+$EditorDrawings = @{
+    16  = { Add-Box 0 0 13 15 $Cover 2; Add-Box 2 0 11 12 $Accent 1.5; Add-Box 2 0 2 12 $Accent
+            Add-Box 2 12 10 2 $Paper; Add-Question 7 3.6 2 1.7 1.2 8.6 1.9
+            Add-Pencil 7 15.5 3 5.5 2 1.5 0.8 }
+    20  = { Add-Box 1 0 16 19 $Cover 2; Add-Box 3 0 14 15 $Accent 2; Add-Box 3 0 3 15 $Accent
+            Add-Box 3 15 13 3 $Paper; Add-Question 9 5 2.4 2 1.6 11 2.2
+            Add-Pencil 8.5 19 4 6.5 2 2 0.9 }
+    24  = { Add-Box 1 0 19 22 $Cover 2.5; Add-Box 4 0 16 18 $Accent 2.5; Add-Box 4 0 4 18 $Accent
+            Add-Box 4 18 15 3 $Paper; Add-Box 4 19 15 1 $Dim; Add-Question 11.5 6 2.8 2.3 2 13 2.6
+            Add-Pencil 10.5 23 5 7.5 2.5 2 1 }
+    32  = { Add-Box 2 0 25 30 $Cover 3; Add-Box 6 0 21 25 $Accent 3; Add-Box 6 0 5 25 $Accent
+            Add-Box 6 25 20 4 $Paper; Add-Box 6 27 20 1 $Dim; Add-Question 15.5 8 3.8 3 3 17.4 3.4
+            Add-Pencil 14.5 30.5 6 10 3 3 1.2 }
+    128 = { Add-Box 8 2 100 118 $Cover 12; Add-Box 24 2 84 96 $Accent 12; Add-Box 24 2 24 96 $Accent
+            Add-Box 24 98 79 17 $Paper; Add-Box 24 105 79 3 $Dim
+            Add-Question 58 30 15 11 12 67 13
+            Add-Pencil 57 121 25 41 12 10 3.5 }
+}
+
+# image of an .ico: header with the double height, the pixels, then the AND mask
+function Get-IconDib([Drawing.Bitmap]$bitmap) {
+    $n = $bitmap.Width
+    $maskRow = [int][math]::Ceiling($n / 32) * 4
+    $s = New-Object IO.MemoryStream
+    $w = New-Object IO.BinaryWriter $s
+    $w.Write([int]40); $w.Write([int]$n); $w.Write([int](2 * $n)); $w.Write([int16]1); $w.Write([int16]32)
+    $w.Write([int]0); $w.Write([int](4 * $n * $n + $maskRow * $n)); 1..4 | ForEach-Object { $w.Write([int]0) }
+    $mask = New-Object byte[] ($maskRow * $n)
+    for ($row = 0; $row -lt $n; $row++) {
+        for ($x = 0; $x -lt $n; $x++) {
+            $c = $bitmap.GetPixel($x, $n - 1 - $row)
+            if ($c.A -eq 0) {
+                $w.Write([int]0)
+                $i = $row * $maskRow + ($x -shr 3)
+                $mask[$i] = $mask[$i] -bor (0x80 -shr ($x % 8))
+            } else { $w.Write([byte[]]($c.B, $c.G, $c.R, $c.A)) }
+        }
+    }
+    $w.Write($mask)
+    , $s.ToArray()
+}
+
+function Save-EditorIcon([string]$file) {
+    $sizes = 16, 20, 24, 32, 40, 48, 64, 256
+    $images = foreach ($size in $sizes) {
+        $bitmap = New-Object Drawing.Bitmap $size, $size, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $script:G = [Drawing.Graphics]::FromImage($bitmap)
+        $script:G.SmoothingMode = 'AntiAlias'
+        $script:G.PixelOffsetMode = 'Half'
+        if ($EditorDrawings.ContainsKey($size)) { & $EditorDrawings[$size] }
+        else { $script:G.ScaleTransform($size / 128, $size / 128); & $EditorDrawings[128] }
+        $script:G.Dispose()
+        , (Get-IconDib $bitmap)
+        $bitmap.Dispose()
+    }
+    $s = New-Object IO.MemoryStream
+    $w = New-Object IO.BinaryWriter $s
+    $w.Write([int16]0); $w.Write([int16]1); $w.Write([int16]$sizes.Count)
+    $offset = 6 + 16 * $sizes.Count
+    for ($i = 0; $i -lt $sizes.Count; $i++) {
+        $side = [byte]($sizes[$i] % 256)   # 0 stands for 256
+        $w.Write($side); $w.Write($side); $w.Write([byte]0); $w.Write([byte]0)
+        $w.Write([int16]1); $w.Write([int16]32)
+        $w.Write([int]$images[$i].Length); $w.Write([int]$offset)
+        $offset += $images[$i].Length
+    }
+    foreach ($image in $images) { $w.Write([byte[]]$image) }
+    [IO.File]::WriteAllBytes($file, $s.ToArray())
+}
+
 # ---------------------------------------------------------------- output
 function Save-Bmp32([Drawing.Bitmap]$bitmap, [string]$file) {
     $n = $bitmap.Width
@@ -177,3 +274,5 @@ foreach ($name in $Drawings.Keys) {
 }
 [IO.File]::WriteAllText("$PSScriptRoot\CWS.Help.Palette.rc", ($rc -join "`r`n") + "`r`n")
 [IO.File]::WriteAllBytes("$PSScriptRoot\CWS.Help.Palette.dcr", $res.ToArray())
+
+Save-EditorIcon ([IO.Path]::GetFullPath("$PSScriptRoot\..\..\..\Tools\HelpEditor\CWSHelpEditor.ico"))

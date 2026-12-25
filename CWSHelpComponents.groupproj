@@ -24,6 +24,9 @@
         <Projects Include="Packages\CWSHelpFmxWinUI.dproj">
             <Dependencies>Packages\CWSHelpCore.dproj;Packages\CWSHelpFmx.dproj</Dependencies>
         </Projects>
+        <Projects Include="Tools\HelpEditor\CWSHelpEditor.dproj">
+            <Dependencies/>
+        </Projects>
     </ItemGroup>
     <ProjectExtensions>
         <Borland.Personality>Default.Personality.12</Borland.Personality>
@@ -95,14 +98,23 @@
     <Target Name="CWSHelpFmxWinUI:Make" DependsOnTargets="CWSHelpCore:Make;CWSHelpFmx:Make">
         <MSBuild Projects="Packages\CWSHelpFmxWinUI.dproj" Targets="Make"/>
     </Target>
+    <Target Name="CWSHelpEditor">
+        <MSBuild Projects="Tools\HelpEditor\CWSHelpEditor.dproj"/>
+    </Target>
+    <Target Name="CWSHelpEditor:Clean">
+        <MSBuild Projects="Tools\HelpEditor\CWSHelpEditor.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="CWSHelpEditor:Make">
+        <MSBuild Projects="Tools\HelpEditor\CWSHelpEditor.dproj" Targets="Make"/>
+    </Target>
     <Target Name="Build">
-        <CallTarget Targets="CWSHelpCore;CWSHelpVcl;CWSHelpFmx;dclCWSHelpVcl;dclCWSHelpFmx;CWSHelpVclFluent;CWSHelpFmxWinUI"/>
+        <CallTarget Targets="CWSHelpCore;CWSHelpVcl;CWSHelpFmx;dclCWSHelpVcl;dclCWSHelpFmx;CWSHelpVclFluent;CWSHelpFmxWinUI;CWSHelpEditor"/>
     </Target>
     <Target Name="Clean">
-        <CallTarget Targets="CWSHelpCore:Clean;CWSHelpVcl:Clean;CWSHelpFmx:Clean;dclCWSHelpVcl:Clean;dclCWSHelpFmx:Clean;CWSHelpVclFluent:Clean;CWSHelpFmxWinUI:Clean"/>
+        <CallTarget Targets="CWSHelpCore:Clean;CWSHelpVcl:Clean;CWSHelpFmx:Clean;dclCWSHelpVcl:Clean;dclCWSHelpFmx:Clean;CWSHelpVclFluent:Clean;CWSHelpFmxWinUI:Clean;CWSHelpEditor:Clean"/>
     </Target>
     <Target Name="Make">
-        <CallTarget Targets="CWSHelpCore:Make;CWSHelpVcl:Make;CWSHelpFmx:Make;dclCWSHelpVcl:Make;dclCWSHelpFmx:Make;CWSHelpVclFluent:Make;CWSHelpFmxWinUI:Make"/>
+        <CallTarget Targets="CWSHelpCore:Make;CWSHelpVcl:Make;CWSHelpFmx:Make;dclCWSHelpVcl:Make;dclCWSHelpFmx:Make;CWSHelpVclFluent:Make;CWSHelpFmxWinUI:Make;CWSHelpEditor:Make"/>
     </Target>
     <Import Project="$(BDS)\Bin\CodeGear.Group.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Group.Targets')"/>
 </Project>

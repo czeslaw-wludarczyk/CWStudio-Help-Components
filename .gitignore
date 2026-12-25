@@ -21,4 +21,6 @@ Win64/
 *.stat
 *.dsk
 *.~*
+# written by the IDE and msbuild from the icon, manifest and version info of the help editor
+Tools/HelpEditor/CWSHelpEditor.res
 # the .res files of the packages are in git: their version info, which build.bat and the IDE need
