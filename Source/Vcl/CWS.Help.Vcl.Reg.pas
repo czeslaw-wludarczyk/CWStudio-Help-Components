@@ -8,6 +8,9 @@ procedure Register;
 
 implementation
 
+// Palette icons, the same for VCL and FMX (written by Source\Design\Res\MakeIcons.ps1)
+{$R '..\Design\Res\CWS.Help.Palette.dcr'}
+
 uses
   System.Classes, DesignIntf, DesignEditors, Vcl.Controls,
   CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Container, CWS.Help.Vcl.HelpForm;

@@ -28,13 +28,79 @@ Source\Vcl       VCL adapter: canvas, viewer, container, help form/manager, Reg
 Source\Vcl\Fluent Fluent look of the VCL controls (needs the CWStudio Components Library)
 Source\Fmx       FMX adapter: canvas, viewer, container, help form/manager, platform, Reg
 Source\Fmx\WinUI WinUI 3 look of the FMX controls (needs the CWStudio FMX Components Library)
+Source\Design\Res Palette icons of both design packages (`MakeIcons.ps1` draws them and writes the .dcr)
 Packages         CWSHelpCore / CWSHelpVcl / CWSHelpFmx / CWSHelpVclFluent / CWSHelpFmxWinUI (runtime), dclCWSHelpVcl / dclCWSHelpFmx (design-time)
 Tests            console test runner for the Core (CWSHelpCoreTests.dpr, no DUnitX)
 Samples          Content\ (sample help project), HelpPack.zip (generated), VclDemo\, VclFluentDemo\, FmxDemo\, FmxWinUIDemo\
-build*.bat       build scripts; output goes to build\<platform>
+CWSHelpComponents.groupproj  all packages for the IDE
+Install.bat      builds the packages and installs them into RAD Studio (Install.ps1)
+build.bat        builds, demos, tests and the help editor for developers; output goes to build\
 ```
 
 ## Architecture
+
+## Installation
+
+You need Delphi 13 (RAD Studio 37.0). Put the repository into any folder and close the IDE.
+
+### One step: Install.bat
+
+Run `Install.bat`. It
+
+1. finds RAD Studio in the registry and stops if the IDE is running,
+2. builds all packages for Win32 and Win64 (DCUs go to `Lib\<platform>\Release`, BPL and DCP files to
+   the package folders set in the IDE options),
+3. saves a `.reg` backup of the keys it changes (`%LOCALAPPDATA%\CWStudio\Help-Installer\Backup`),
+4. registers `dclCWSHelpVcl` and `dclCWSHelpFmx` in the 32-bit and the 64-bit IDE,
+5. adds `Lib\$(Platform)\Release` to the library **Search Path** and the source folders to the
+   **Browsing Path**, for Win32 and Win64. All other entries stay as they are.
+
+The components are on the palette page **CWS Help**. Running it again changes nothing. After moving the
+repository run it again: the old paths are replaced. Remove everything with `Install.bat -Uninstall`
+(the files stay).
+
+| Option | Effect |
+|---|---|
+| `-Uninstall` | removes the registered packages and the paths |
+| `-SkipBuild` | changes only the registry; the packages must have been built |
+| `-Config Debug` | builds Debug; the DCUs go to `Lib\<platform>\Debug`, which is added to **Debug DCU Path** instead of the Search Path |
+| `-BdsVersion 37.0` | RAD Studio version (default: 37.0, otherwise the newest installed) |
+| `-BackupDir folder` | folder for the registry backup |
+| `-RegistryProfile name` | the registry profile of `bds.exe -r name` instead of the normal one |
+| `-OutputDir folder` | BPL and DCP files go to this folder (for tests, the IDE does not know it) |
+
+The two packages with another look need the packages of another library:
+
+| Package | Needs |
+|---|---|
+| `CWSHelpVclFluent` (VCL, Fluent look) | `CWStudio_ComponentsRT` of the CWStudio Components Library (VCL) |
+| `CWSHelpFmxWinUI` (FMX, WinUI 3 look) | `CWSFMXComponents` of the CWStudio FMX Components Library |
+
+When the library is not installed for a platform (its `.dcp` is neither in the DCP folder nor on the
+Search Path), the installer skips only that package for that platform and says so. Install the library
+and run `Install.bat` again to add it. `CWStudio_ComponentsRT` must have been built for Win64 too to get
+the Fluent look for Win64.
+
+### By hand: CWSHelpComponents.groupproj
+
+1. Open `CWSHelpComponents.groupproj` in the IDE. **Without one of the two libraries** first remove
+   `CWSHelpVclFluent` and/or `CWSHelpFmxWinUI` from the group (right click > **Remove Project**) and do not
+   save the group: nothing else needs them.
+2. Choose the **Release** configuration and build all projects for Windows 32-bit, then for Windows 64-bit.
+3. Right click `dclCWSHelpVcl` > **Install**, then the same with `dclCWSHelpFmx`. The 32-bit IDE installs the
+   Win32 package, the 64-bit IDE the Win64 package. Both packages can be installed side by side; the
+   VCL designer shows the VCL classes, the FMX designer the FMX classes.
+4. In **Tools > Options > Language > Delphi > Library** add `Lib\$(Platform)\Release` (full path) to the
+   **Library path** and `Source\Core`, `Source\Vcl`, `Source\Vcl\Fluent`, `Source\Fmx`, `Source\Fmx\WinUI`
+   to the **Browsing path**, for both platforms.
+
+`CWSHelpVclFluent` is an exception: the group project puts its BPL and DCP files into `Lib\<platform>\<config>`, not
+into the package folders of the IDE. `CWStudio_ComponentsRT` is an "always build" package: when its source
+folder is on the library path, a build in the IDE compiles it again as well, and in the package folder that
+would replace the installed one. `Install.bat` does not use the library path and avoids this.
+
+The runtime packages have the `$LIBSUFFIX AUTO` suffix, so they match the IDE version. Applications link
+the units statically or use run-time packages.
 
 ```
  Markdown text
@@ -202,7 +268,7 @@ Files := Source.ListFiles('.md');                  // sorted relative paths
 Path := TCWSHelpContentSource.ResolvePath('guide/setup.md', '../img/a.png');   // 'img/a.png'
 ```
 
-To embed a help pack: create `HelpPack.zip` (`build.bat` builds `Samples\HelpPack.zip` from
+To embed a help pack: create `HelpPack.zip` (`build.bat core` builds `Samples\HelpPack.zip` from
 `Samples\Content`), add `HELP RCDATA "HelpPack.zip"` to a `.rc` file, link it with `{$R}` and open
 it with `TCWSHelpResourceSource.Create('HELP')`.
 
@@ -774,7 +840,7 @@ expanded under the pointer. Applications that use the library must show the text
 
 `Tools\HelpEditor` is an FMX application (CWStudio FMX Components, WinUI 3 look) for writing help
 projects: contents tree and topic properties on the left, Markdown text in the middle, live
-`TCWSHelpViewer` preview on the right. Build it with `build_editor.bat [32|64]` (it also runs
+`TCWSHelpViewer` preview on the right. Build it with `build.bat editor [32|64]` (it also runs
 `CWSHelpEditorTests`) and start `build\Editor\Win64\CWSHelpEditor.exe [folder]`. `CWSFMX_LIB` names
 the folder of the component library; without the library only the tests are built.
 
@@ -800,7 +866,7 @@ Settings are in `%APPDATA%\CWSHelpEditor\settings.ini`.
 ## Packaging help
 
 A help pack is a zip that contains `help.json`, the `.md` topics and the images, with the paths
-relative to the zip root. `build.bat` creates `Samples\HelpPack.zip` from `Samples\Content`
+relative to the zip root. `build.bat core` creates `Samples\HelpPack.zip` from `Samples\Content`
 with PowerShell. Do the same for your own content:
 
 ```
@@ -823,47 +889,31 @@ resource is searched in the main module (`HInstance`); `ContentPath` may point t
 
 ## Building
 
-You need Delphi 13 (Studio 37.0); the scripts call
-`C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat`. Run them from the repository root.
+To install the components see [Installation](#installation). `build.bat` is for work on the library: it
+builds the packages, demos, tests and the help editor into `build\` and changes nothing in the IDE. It
+calls `C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat`.
 
-| Script | What it does | Output |
+```
+build.bat [target ...] [32|64]        without a target: all; without 32 or 64: both
+```
+
+| Target | What it does | Output |
 |---|---|---|
-| `build_all.bat` | runs `build.bat`, `build_vcl.bat`, `build_vcl_fluent.bat`, `build_fmx.bat` and `build_fmx_winui.bat` in turn, stops at the first failure | |
-| `build.bat` | Core package + tests (details below) | `build\Win32`, `build\Win64`, `build\Linux64`, `build\OSXARM64` |
-| `build_vcl.bat` | `CWSHelpCore`, `CWSHelpVcl`, `dclCWSHelpVcl` packages and `VclDemo` for Win32 and Win64 | `build\Win32`, `build\Win64` (packages in `pkg`) |
-| `build_vcl_fluent.bat` | the packages with `CWSHelpVclFluent`, and `VclFluentDemo`, for Win32 and Win64. The library is searched in `%CWSVCL_LIB%`, by default in `C:\Projekty\CWStudio-Components-Library`; without it the script prints a note and succeeds | `build\VclFluent\<platform>` |
-| `build_fmx.bat` | `CWSHelpCore`, `CWSHelpFmx` packages and `FmxDemo` for Win32 and Win64, `dclCWSHelpFmx` (Win32), FMX units for Linux64 and macOS ARM64 (compile only) | `build\Fmx\<platform>` |
-| `build_fmx_winui.bat` | the packages with `CWSHelpFmxWinUI`, and `FmxWinUIDemo`, for Win32 and Win64; the unit for macOS ARM64 (compile only). The library is searched in `%CWSFMX_LIB%`, by default in the CatalogRepository of the current user; without it the script prints a note and succeeds | `build\FmxWinUI\<platform>` |
+| `core` (or `tests`) | Core package and tests (details below) | `build\Win32`, `build\Win64`, `build\Linux64`, `build\OSXARM64` |
+| `vcl` | `CWSHelpCore`, `CWSHelpVcl`, `dclCWSHelpVcl` packages and `VclDemo` | `build\Win32`, `build\Win64` (packages in `pkg`) |
+| `vclfluent` | the packages with `CWSHelpVclFluent`, and `VclFluentDemo`. The library is searched in `%CWSVCL_LIB%`, by default in `C:\Projekty\CWStudio-Components-Library` | `build\VclFluent\<platform>` |
+| `fmx` | `CWSHelpCore`, `CWSHelpFmx`, `dclCWSHelpFmx` packages and `FmxDemo`; FMX units for Linux64 and macOS ARM64 (compile only) | `build\Fmx\<platform>` |
+| `fmxwinui` | the packages with `CWSHelpFmxWinUI`, and `FmxWinUIDemo`; the unit for macOS ARM64 (compile only). The library is searched in `%CWSFMX_LIB%`, by default in the CatalogRepository of the current user | `build\FmxWinUI\<platform>` |
+| `editor` | `CWSHelpEditorTests` with their run, and the help editor (needs `%CWSFMX_LIB%`) | `build\Editor\<platform>` |
+| `all` | all of these in this order, stops at the first failure | |
 
-All scripts compile with warnings and hints enabled (`-W+ -H+`).
+What needs a library that is not found is skipped with a note, and that is not an error. The exit code
+is 0 only when everything else was built and all tests passed. Our units are compiled with warnings and
+hints enabled (`-W+ -H+`). Different targets can run at the same time, except `core` and `vcl`: they share
+their output folders.
+### Core build and tests
 
-### Installing the design-time packages in the IDE
-
-1. Make the runtime packages findable: add `build\Win32\pkg` (VCL) and/or `build\Fmx\Win32\pkg`
-   (FMX) to **Tools > Options > Language > Delphi > Library > Library path** and to the
-   Win32 **BPL output** / `PATH` (for example copy `CWSHelpCore*.bpl` and `CWSHelpVcl*.bpl` /
-   `CWSHelpFmx*.bpl` to the IDE's BPL folder). The IDE loads the design-time package, which needs
-   `CWSHelpCore` and `CWSHelpVcl` / `CWSHelpFmx` at design time. Add `Source\Core` and
-   `Source\Vcl` / `Source\Fmx` to the library path too if projects should compile against the
-   sources.
-2. **Component > Install Packages > Add** `dclCWSHelpVcl` (VCL) or `dclCWSHelpFmx` (FMX) from the same output folder.
-   The components appear on the palette page **CWS Help**.
-   Both packages can be installed side by side: the VCL form designer gets the VCL classes and
-   the FMX designer the FMX classes. Close the IDE before rebuilding, it locks the loaded `.bpl` files.
-
-The runtime packages `CWSHelpCore` (requires `rtl`), `CWSHelpVcl` (`rtl`, `vcl`) and `CWSHelpFmx`
-(`rtl`, `fmx`) have the `$LIBSUFFIX AUTO` suffix, so they match the IDE version. Applications
-can link the units statically (add the source folders to the search path) or use run-time packages.
-
-### Core build and tests (`build.bat`)
-
-You need Delphi 13 (Studio 37.0). Run this from the repository root:
-
-```
-build.bat
-```
-
-This command:
+`build.bat core`:
 
 1. compiles the runtime package `Packages\CWSHelpCore.dpk` (it requires only `rtl`) for Win32
    and Win64,
@@ -881,12 +931,12 @@ example `build\Win32\CWSHelpCoreTests.exe Search.`. The exit code is the number 
 
 ## Demos
 
-Build with `build_vcl.bat` / `build_fmx.bat` (or `build_all.bat`), then run:
+Build with `build.bat` (or only one target, e.g. `build.bat vcl`), then run:
 
 * `build\Win32\VclDemo.exe` and `build\Win64\VclDemo.exe` (VCL)
-* `build\VclFluent\Win32\VclFluentDemo.exe` and `build\VclFluent\Win64\VclFluentDemo.exe` (VCL, Fluent look; `build_vcl_fluent.bat`)
+* `build\VclFluent\Win32\VclFluentDemo.exe` and `build\VclFluent\Win64\VclFluentDemo.exe` (VCL, Fluent look; target `vclfluent`)
 * `build\Fmx\Win32\FmxDemo.exe` and `build\Fmx\Win64\FmxDemo.exe` (FMX)
-* `build\FmxWinUI\Win32\FmxWinUIDemo.exe` and `build\FmxWinUI\Win64\FmxWinUIDemo.exe` (FMX, WinUI 3 look; `build_fmx_winui.bat`)
+* `build\FmxWinUI\Win32\FmxWinUIDemo.exe` and `build\FmxWinUI\Win64\FmxWinUIDemo.exe` (FMX, WinUI 3 look; target `fmxwinui`)
 
 The demos walk up from the executable folder to find `Samples\Content` (and `HelpPack.zip`
 for the zip mode), show an embedded `TCWSHelpContainer`, and have a `TCWSHelpManager` so that F1
@@ -930,11 +980,9 @@ mode and zoom. Debug builds report memory leaks on exit.
   once, without the WinUI animations. As in the built-in look, the toolbar buttons and the tabs take
   no keyboard focus.
 * **FMX / Linux**: the Linux FMX units are not compiled because FMXLinux is not installed
-  (`build_fmx.bat` compiles only `CWS.Help.Fmx.Platform` for Linux64 then); macOS ARM64 is compiled.
+  (`build.bat fmx` compiles only `CWS.Help.Fmx.Platform` for Linux64 then); macOS ARM64 is compiled.
 * **FMX**: the text baseline ascent is approximated on non-Windows platforms.
 * An **external** `Project` must be set to `nil` on the containers and managers before it is freed.
-* The design-time packages (`dclCWSHelpVcl`, `dclCWSHelpFmx`) compile but have not been tested
-  installed in the IDE.
 
 * Parsing is pragmatic CommonMark: there are no HTML blocks, link reference definitions cannot
   interrupt a paragraph, and the rare edge cases of list item indentation (empty list items

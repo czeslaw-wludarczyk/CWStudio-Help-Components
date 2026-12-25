@@ -1,0 +1,108 @@
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+    <PropertyGroup>
+        <ProjectGuid>{A3E6D19C-4F72-4B08-95CD-E0B71F2A8C78}</ProjectGuid>
+    </PropertyGroup>
+    <ItemGroup>
+        <Projects Include="Packages\CWSHelpCore.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="Packages\CWSHelpVcl.dproj">
+            <Dependencies>Packages\CWSHelpCore.dproj</Dependencies>
+        </Projects>
+        <Projects Include="Packages\CWSHelpFmx.dproj">
+            <Dependencies>Packages\CWSHelpCore.dproj</Dependencies>
+        </Projects>
+        <Projects Include="Packages\dclCWSHelpVcl.dproj">
+            <Dependencies>Packages\CWSHelpCore.dproj;Packages\CWSHelpVcl.dproj</Dependencies>
+        </Projects>
+        <Projects Include="Packages\dclCWSHelpFmx.dproj">
+            <Dependencies>Packages\CWSHelpCore.dproj;Packages\CWSHelpFmx.dproj</Dependencies>
+        </Projects>
+        <Projects Include="Packages\CWSHelpVclFluent.dproj">
+            <Dependencies>Packages\CWSHelpCore.dproj;Packages\CWSHelpVcl.dproj</Dependencies>
+        </Projects>
+        <Projects Include="Packages\CWSHelpFmxWinUI.dproj">
+            <Dependencies>Packages\CWSHelpCore.dproj;Packages\CWSHelpFmx.dproj</Dependencies>
+        </Projects>
+    </ItemGroup>
+    <ProjectExtensions>
+        <Borland.Personality>Default.Personality.12</Borland.Personality>
+        <Borland.ProjectType/>
+        <BorlandProject>
+            <Default.Personality/>
+        </BorlandProject>
+    </ProjectExtensions>
+    <Target Name="CWSHelpCore">
+        <MSBuild Projects="Packages\CWSHelpCore.dproj"/>
+    </Target>
+    <Target Name="CWSHelpCore:Clean">
+        <MSBuild Projects="Packages\CWSHelpCore.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="CWSHelpCore:Make">
+        <MSBuild Projects="Packages\CWSHelpCore.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="CWSHelpVcl" DependsOnTargets="CWSHelpCore">
+        <MSBuild Projects="Packages\CWSHelpVcl.dproj"/>
+    </Target>
+    <Target Name="CWSHelpVcl:Clean" DependsOnTargets="CWSHelpCore:Clean">
+        <MSBuild Projects="Packages\CWSHelpVcl.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="CWSHelpVcl:Make" DependsOnTargets="CWSHelpCore:Make">
+        <MSBuild Projects="Packages\CWSHelpVcl.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="CWSHelpFmx" DependsOnTargets="CWSHelpCore">
+        <MSBuild Projects="Packages\CWSHelpFmx.dproj"/>
+    </Target>
+    <Target Name="CWSHelpFmx:Clean" DependsOnTargets="CWSHelpCore:Clean">
+        <MSBuild Projects="Packages\CWSHelpFmx.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="CWSHelpFmx:Make" DependsOnTargets="CWSHelpCore:Make">
+        <MSBuild Projects="Packages\CWSHelpFmx.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="dclCWSHelpVcl" DependsOnTargets="CWSHelpCore;CWSHelpVcl">
+        <MSBuild Projects="Packages\dclCWSHelpVcl.dproj"/>
+    </Target>
+    <Target Name="dclCWSHelpVcl:Clean" DependsOnTargets="CWSHelpCore:Clean;CWSHelpVcl:Clean">
+        <MSBuild Projects="Packages\dclCWSHelpVcl.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="dclCWSHelpVcl:Make" DependsOnTargets="CWSHelpCore:Make;CWSHelpVcl:Make">
+        <MSBuild Projects="Packages\dclCWSHelpVcl.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="dclCWSHelpFmx" DependsOnTargets="CWSHelpCore;CWSHelpFmx">
+        <MSBuild Projects="Packages\dclCWSHelpFmx.dproj"/>
+    </Target>
+    <Target Name="dclCWSHelpFmx:Clean" DependsOnTargets="CWSHelpCore:Clean;CWSHelpFmx:Clean">
+        <MSBuild Projects="Packages\dclCWSHelpFmx.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="dclCWSHelpFmx:Make" DependsOnTargets="CWSHelpCore:Make;CWSHelpFmx:Make">
+        <MSBuild Projects="Packages\dclCWSHelpFmx.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="CWSHelpVclFluent" DependsOnTargets="CWSHelpCore;CWSHelpVcl">
+        <MSBuild Projects="Packages\CWSHelpVclFluent.dproj"/>
+    </Target>
+    <Target Name="CWSHelpVclFluent:Clean" DependsOnTargets="CWSHelpCore:Clean;CWSHelpVcl:Clean">
+        <MSBuild Projects="Packages\CWSHelpVclFluent.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="CWSHelpVclFluent:Make" DependsOnTargets="CWSHelpCore:Make;CWSHelpVcl:Make">
+        <MSBuild Projects="Packages\CWSHelpVclFluent.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="CWSHelpFmxWinUI" DependsOnTargets="CWSHelpCore;CWSHelpFmx">
+        <MSBuild Projects="Packages\CWSHelpFmxWinUI.dproj"/>
+    </Target>
+    <Target Name="CWSHelpFmxWinUI:Clean" DependsOnTargets="CWSHelpCore:Clean;CWSHelpFmx:Clean">
+        <MSBuild Projects="Packages\CWSHelpFmxWinUI.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="CWSHelpFmxWinUI:Make" DependsOnTargets="CWSHelpCore:Make;CWSHelpFmx:Make">
+        <MSBuild Projects="Packages\CWSHelpFmxWinUI.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="Build">
+        <CallTarget Targets="CWSHelpCore;CWSHelpVcl;CWSHelpFmx;dclCWSHelpVcl;dclCWSHelpFmx;CWSHelpVclFluent;CWSHelpFmxWinUI"/>
+    </Target>
+    <Target Name="Clean">
+        <CallTarget Targets="CWSHelpCore:Clean;CWSHelpVcl:Clean;CWSHelpFmx:Clean;dclCWSHelpVcl:Clean;dclCWSHelpFmx:Clean;CWSHelpVclFluent:Clean;CWSHelpFmxWinUI:Clean"/>
+    </Target>
+    <Target Name="Make">
+        <CallTarget Targets="CWSHelpCore:Make;CWSHelpVcl:Make;CWSHelpFmx:Make;dclCWSHelpVcl:Make;dclCWSHelpFmx:Make;CWSHelpVclFluent:Make;CWSHelpFmxWinUI:Make"/>
+    </Target>
+    <Import Project="$(BDS)\Bin\CodeGear.Group.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Group.Targets')"/>
+</Project>

@@ -1,4 +1,5 @@
 /build/
+/Lib/
 __history/
 __recovery/
 Win32/
@@ -6,9 +7,18 @@ Win64/
 *.dcu
 *.dcp
 *.bpl
+*.bpi
+*.lib
+*.a
+*.hpp
+*.drc
+*.map
+*.rsm
 *.exe
 *.o
 *.identcache
 *.local
 *.stat
 *.dsk
+*.~*
+# the .res files of the packages are in git: their version info, which build.bat and the IDE need
