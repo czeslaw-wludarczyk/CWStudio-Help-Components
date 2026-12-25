@@ -21,6 +21,7 @@ uses
   CWS.Help.Vcl.Canvas in '..\..\Source\Vcl\CWS.Help.Vcl.Canvas.pas',
   CWS.Help.Vcl.Skin in '..\..\Source\Vcl\CWS.Help.Vcl.Skin.pas',
   CWS.Help.Vcl.Chrome in '..\..\Source\Vcl\CWS.Help.Vcl.Chrome.pas',
+  CWS.Help.Vcl.EditMenu in '..\..\Source\Vcl\CWS.Help.Vcl.EditMenu.pas',
   CWS.Help.Vcl.Viewer in '..\..\Source\Vcl\CWS.Help.Vcl.Viewer.pas',
   CWS.Help.Vcl.Container in '..\..\Source\Vcl\CWS.Help.Vcl.Container.pas',
   CWS.Help.Vcl.HelpForm in '..\..\Source\Vcl\CWS.Help.Vcl.HelpForm.pas',

@@ -24,6 +24,10 @@ type
   TCWSHelpPage = (hpgNone, hpgNotFound, hpgLoadError, hpgNoTopics, hpgTopicNotFound,
     hpgTopicEmpty, hpgNoContent, hpgResource);
 
+  /// <summary>Commands of the context menu of the edits.</summary>
+  TCWSHelpEditCommand = (hecUndo, hecCut, hecCopy, hecPaste, hecDelete, hecSelectAll);
+  TCWSHelpEditCommands = set of TCWSHelpEditCommand;
+
   /// <summary>The texts the containers and the help window show. A text that was
   /// assigned replaces the one of Language, '' brings that back. Changes at run time
   /// take effect at once.</summary>
@@ -32,6 +36,7 @@ type
     TTextId = (tidWindowCaption, tidContents, tidSearch, tidFindInTopic, tidSearchAllTopics,
       tidBack, tidForward, tidHome, tidPreviousTopic, tidNextTopic, tidPreviousButton,
       tidNextButton, tidFindNext, tidFindPrevious, tidNoMatches, tidNoResults, tidResultCount,
+      tidUndo, tidCut, tidCopy, tidPaste, tidDelete, tidSelectAll,
       tidNotFoundTitle, tidNotFoundText, tidLoadErrorTitle, tidNoTopicsTitle, tidNoTopicsText,
       tidTopicNotFoundTitle, tidTopicNotFoundText, tidTopicEmptyText, tidNoContentTitle,
       tidNoContentText, tidResourceTitle, tidResourceText);
@@ -62,6 +67,8 @@ type
     /// <summary>Back and Forward with the key that does the same.</summary>
     function BackHint: string;
     function ForwardHint: string;
+    /// <summary>Undo, Cut, Copy, Paste, Delete or SelectAll.</summary>
+    function EditCommandText(ACommand: TCWSHelpEditCommand): string;
     /// <summary>ResultCount for ACount results.</summary>
     function ResultCountText(ACount: Integer): string;
     /// <summary>Heading and text (Markdown) of a page. AArgument is what the page is
@@ -110,6 +117,13 @@ type
     /// for all numbers, two for "1" and "all others" ('%d result|%d results'), three for
     /// "1", "2 to 4, 22 to 24, ..." and "all others" as in Polish.</summary>
     property ResultCount: string index Ord(tidResultCount) read GetText write SetText stored IsOwn;
+    /// <summary>Context menu of the two edits.</summary>
+    property Undo: string index Ord(tidUndo) read GetText write SetText stored IsOwn;
+    property Cut: string index Ord(tidCut) read GetText write SetText stored IsOwn;
+    property Copy: string index Ord(tidCopy) read GetText write SetText stored IsOwn;
+    property Paste: string index Ord(tidPaste) read GetText write SetText stored IsOwn;
+    property Delete: string index Ord(tidDelete) read GetText write SetText stored IsOwn;
+    property SelectAll: string index Ord(tidSelectAll) read GetText write SetText stored IsOwn;
     /// <summary>Page: the path %s does not exist.</summary>
     property NotFoundTitle: string index Ord(tidNotFoundTitle)
       read GetText write SetText stored IsOwn;
@@ -180,6 +194,12 @@ const
     ('No matches', 'Nie znaleziono'),
     ('No results', 'Brak wynik'#$00F3'w'),
     ('%d result|%d results', '%d wynik|%d wyniki|%d wynik'#$00F3'w'),
+    ('Undo', 'Cofnij'),
+    ('Cut', 'Wytnij'),
+    ('Copy', 'Kopiuj'),
+    ('Paste', 'Wklej'),
+    ('Delete', 'Usu'#$0144),
+    ('Select all', 'Zaznacz wszystko'),
     ('Help content not found', 'Nie znaleziono tre'#$015B'ci pomocy'),
     ('The path `%s` does not exist.', #$015A'cie'#$017C'ka `%s` nie istnieje.'),
     ('Help content cannot be loaded', 'Nie mo'#$017C'na wczyta'#$0107' tre'#$015B'ci pomocy'),
@@ -328,6 +348,11 @@ end;
 function TCWSHelpTexts.ForwardHint: string;
 begin
   Result := Forward + ' (Alt+' + KeyNames[FActiveLanguage, True] + ')';
+end;
+
+function TCWSHelpTexts.EditCommandText(ACommand: TCWSHelpEditCommand): string;
+begin
+  Result := GetText(Ord(tidUndo) + Ord(ACommand)); // the same order
 end;
 
 function TCWSHelpTexts.ResultCountText(ACount: Integer): string;

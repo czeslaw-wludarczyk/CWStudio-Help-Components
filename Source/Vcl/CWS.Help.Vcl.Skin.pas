@@ -8,8 +8,9 @@ unit CWS.Help.Vcl.Skin;
                          and TCWSHelpContainer)
     ICWSHelpScrollHost   what such bars know about the control they scroll
     TCWSHelpChromePainter  base class of an object that paints the toolbar
-                         buttons, tabs, edit frames and rows of the container
-                         and gives their sizes (ChromePainterClass of
+                         buttons, tabs, edit frames and rows of the container,
+                         gives their sizes and may supply the context menu of
+                         the edits (ChromePainterClass of
                          TCWSHelpContainer)
 
   Differences from FMX: the bars are not a control but an object that takes part
@@ -26,8 +27,8 @@ interface
 uses
   System.Types,
   Winapi.Windows, Winapi.Messages,
-  Vcl.Controls, Vcl.Graphics,
-  CWS.Help.Core.Canvas;
+  Vcl.Controls, Vcl.Graphics, Vcl.StdCtrls, Vcl.Menus,
+  CWS.Help.Core.Canvas, CWS.Help.Core.Texts;
 
 type
   /// <summary>A control scrolled by TCWSHelpScrollBars. All values are client
@@ -132,6 +133,10 @@ type
       AStates: TCWSHelpChromeStates); virtual; abstract;
     /// <summary>Expand button of a tree item.</summary>
     procedure PaintChevron(ACanvas: TCanvas; const ARect: TRect; AExpanded: Boolean); virtual; abstract;
+    /// <summary>Context menu for the present state of AEdit, made anew each time it
+    /// opens and freed by the container. nil (default) = the menu of the container in
+    /// the colours of ChromePalette.</summary>
+    function CreateEditMenu(AEdit: TCustomEdit; ATexts: TCWSHelpTexts): TPopupMenu; virtual;
     /// <summary>Pixels per inch of the container; set by it.</summary>
     property PPI: Integer read FPPI write FPPI;
   end;
@@ -155,6 +160,12 @@ constructor TCWSHelpChromePainter.Create;
 begin
   inherited Create;
   FPPI := 96;
+end;
+
+function TCWSHelpChromePainter.CreateEditMenu(AEdit: TCustomEdit;
+  ATexts: TCWSHelpTexts): TPopupMenu;
+begin
+  Result := nil;
 end;
 
 function TCWSHelpChromePainter.Px(AValue: Single): Integer;

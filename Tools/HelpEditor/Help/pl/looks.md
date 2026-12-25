@@ -19,6 +19,8 @@ HelpContainer.Viewer.StyleSheet.H1.Color := $FF0B5394;
 
 Metody `SaveToJSON` i `LoadFromJSON` arkusza stylów zapisują i wczytują wszystkie ustawienia jako tekst. Tekst, który zawiera tylko część elementów, zmienia tylko te elementy.
 
+Menu kontekstowe pól *Znajdź w temacie* i *Szukaj w całej pomocy* dopasowuje się do pomocy: gdy pomoc jest ciemna, menu też jest ciemne. Działa to w VCL i w FMX, ze stylami VCL i z oboma wyglądami opisanymi niżej. Jeżeli do pola przypisano własne `PopupMenu`, używane jest to menu.
+
 ## Style VCL {#vcl-styles}
 
 Tylko w VCL: z `FollowVclStyle` pomoc przejmuje kolory aktywnego stylu VCL. Tę właściwość mają przeglądarka tekstu i manager. W managerze zastępuje ona `StylePreset`.

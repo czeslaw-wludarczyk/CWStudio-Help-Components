@@ -671,6 +671,7 @@ the scroll positions. Use `BeginUpdate` / `EndUpdate` around several changes.
 | `FindInTopic`, `SearchAllTopics` | prompts of the edits |
 | `Back`, `Forward`, `Home`, `PreviousTopic`, `NextTopic`, `FindNext`, `FindPrevious` | toolbar: captions or hints. The keys in brackets are added to the hints |
 | `PreviousButton`, `NextButton` | short captions beside the arrows, native look of FMX only |
+| `Undo`, `Cut`, `Copy`, `Paste`, `Delete`, `SelectAll` | context menu of the edits, see [below](#context-menu-of-the-edits) |
 | `NoMatches`, `NoResults` | nothing found in the topic, in all topics |
 | `ResultCount` | number of results: the forms separated by `\|`, `%d` is the number. One form for all numbers, two (`%d result\|%d results`) for 1 and the others, three for 1, for 2 to 4, 22 to 24 and so on, and for the others, as in Polish |
 | `NotFoundTitle`, `NotFoundText`, `LoadErrorTitle`, `NoTopicsTitle`, `NoTopicsText`, `TopicNotFoundTitle`, `TopicNotFoundText`, `TopicEmptyText`, `NoContentTitle`, `NoContentText`, `ResourceTitle`, `ResourceText` | message pages in place of a topic; the texts are Markdown and `%s` is the path, the topic or the resource |
@@ -684,8 +685,24 @@ HelpManager.Texts.Language := hlgPolish;          // uses CWS.Help.Core.Texts
 HelpManager.Texts.WindowCaption := 'Podręcznik';
 ```
 
-Not included: messages of exceptions (also on the page *Help content cannot be loaded*), titles of callouts
-(`> [!NOTE] Uwaga` sets one in the topic) and the menus of the edits, which come from Windows or the RTL.
+Not included: messages of exceptions (also on the page *Help content cannot be loaded*) and titles of callouts
+(`> [!NOTE] Uwaga` sets one in the topic).
+
+#### Context menu of the edits
+
+The two edits of the container (*Find in topic* and *Search all topics*) have a context menu in the language of
+`Texts` and in the colours of the help, read each time it opens. There is nothing to switch on. A `PopupMenu`
+that the application assigns to an edit is never replaced.
+
+| Look | Menu |
+|---|---|
+| VCL | dark when the style sheet of the viewer is dark (`hspDark`, for example), else the light menu of Windows; with a `ChromePainterClass` in the colours of `ChromePalette` |
+| VCL style | painted by the style, or in its colours when `TStyleManager.SystemHooks` has no `shMenus` |
+| Fluent look | `TCWSPopupMenu` of the CWStudio library |
+| FMX | painted by the container in the colours of `ChromePalette` |
+| WinUI look | `TCWSHelpEditMenu`, see [WinUI look](#winui-3-look-cwshelpfmxwinui) |
+
+A painter can supply another menu: override `CreateEditMenu` of `TCWSHelpChromePainter`.
 
 ### TCWSHelpManager and TCWSHelpForm (`CWS.Help.Vcl.HelpForm`)
 
@@ -880,8 +897,8 @@ of theme and accent are followed at runtime; topic, position, selection, matches
 With an active backdrop (Mica) the toolbar and the left panel are transparent.
 
 The edit fields of the container get the context menu of `CWS.Help.Fmx.WinUI.EditMenu` in the
-colours of the theme (the menu of FMX is always light). `TCWSHelpEditMenu.Attach(Self)` gives it to
-the edit fields of your own form too; a `PopupMenu` of the application is never replaced.
+colours of the theme. The menu of FMX is always light, so `TCWSHelpEditMenu.Attach(Self)` gives this one to
+the other edit fields of your form too; a `PopupMenu` of the application is never replaced.
 
 * **Container**: subtle icon buttons (the texts become hints), text boxes with an accent line when
   focused, tabs like a SelectorBar, and rounded rows with an accent pill in the contents tree and the
@@ -1082,7 +1099,7 @@ mode and zoom. Debug builds report memory leaks on exit.
 * **VCL**: scroll bars are not skinned when a custom VCL style is active (native bars are used; the
   Fluent look has its own).
 * **Fluent look**: headings are bold and there are no hover animations, as in the WinUI look. Rows of the
-  tree and the results scroll by whole rows. The context menus and hints stay native.
+  tree and the results scroll by whole rows. The hints stay native.
 * **VCL**: the GDI render mode has no anti-aliased rounded shapes (rounded corners, borders).
 * **Contents tree**: `HotTrack` has no effect in the native looks. The headings are a flat list, not nested
   by level. The native VCL tree rounds `RowHeight` down to an even number of device pixels.

@@ -7,8 +7,9 @@ unit CWS.Help.Fmx.Skin;
                          and TCWSHelpContainer)
     ICWSHelpScrollHost   what such bars know about the control they scroll
     TCWSHelpChromePainter  base class of an object that paints the toolbar
-                         buttons, tabs, edit frames and rows of the container
-                         and gives their sizes (ChromePainterClass of
+                         buttons, tabs, edit frames and rows of the container,
+                         gives their sizes and may supply the context menu of
+                         the edits (ChromePainterClass of
                          TCWSHelpContainer)
 
   The help window is replaced through TCWSHelpManager.FormClass. The colours
@@ -19,7 +20,8 @@ interface
 
 uses
   System.Classes, System.Types, System.UITypes,
-  FMX.Types, FMX.Controls, FMX.Graphics;
+  FMX.Types, FMX.Controls, FMX.Graphics, FMX.Menus,
+  CWS.Help.Core.Texts;
 
 type
   /// <summary>A control scrolled by TCWSHelpScrollBars. All values are screen
@@ -109,6 +111,10 @@ type
     /// <summary>Expand button of a tree item.</summary>
     procedure PaintChevron(ACanvas: TCanvas; const ARect: TRectF; AExpanded: Boolean;
       AOpacity: Single); virtual; abstract;
+    /// <summary>Context menu for the present state of AEdit, made anew each time it
+    /// opens and freed by the container. nil (default) = the menu of the container in
+    /// the colours of ChromePalette.</summary>
+    function CreateEditMenu(AEdit: TControl; ATexts: TCWSHelpTexts): TPopupMenu; virtual;
   end;
 
   TCWSHelpChromePainterClass = class of TCWSHelpChromePainter;
@@ -136,6 +142,12 @@ end;
 constructor TCWSHelpChromePainter.Create;
 begin
   inherited Create;
+end;
+
+function TCWSHelpChromePainter.CreateEditMenu(AEdit: TControl;
+  ATexts: TCWSHelpTexts): TPopupMenu;
+begin
+  Result := nil;
 end;
 
 { TCWSHelpScrollBars }

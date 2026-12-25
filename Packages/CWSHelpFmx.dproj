@@ -170,6 +170,7 @@
         <DCCReference Include="..\Source\Fmx\CWS.Help.Fmx.Platform.pas"/>
         <DCCReference Include="..\Source\Fmx\CWS.Help.Fmx.Canvas.pas"/>
         <DCCReference Include="..\Source\Fmx\CWS.Help.Fmx.Skin.pas"/>
+        <DCCReference Include="..\Source\Fmx\CWS.Help.Fmx.EditMenu.pas"/>
         <DCCReference Include="..\Source\Fmx\CWS.Help.Fmx.Viewer.pas"/>
         <DCCReference Include="..\Source\Fmx\CWS.Help.Fmx.Container.pas"/>
         <DCCReference Include="..\Source\Fmx\CWS.Help.Fmx.HelpForm.pas"/>

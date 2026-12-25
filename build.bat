@@ -123,7 +123,7 @@ exit /b 0
 :fmx
 set NS=-NSSystem;Winapi;System.Win;Data;Posix
 set OUT=%ROOT%build\Fmx
-set FMX_UNITS=CWS.Help.Fmx.Canvas.pas CWS.Help.Fmx.Skin.pas CWS.Help.Fmx.Viewer.pas CWS.Help.Fmx.Container.pas CWS.Help.Fmx.HelpForm.pas
+set FMX_UNITS=CWS.Help.Fmx.Canvas.pas CWS.Help.Fmx.Skin.pas CWS.Help.Fmx.EditMenu.pas CWS.Help.Fmx.Viewer.pas CWS.Help.Fmx.Container.pas CWS.Help.Fmx.HelpForm.pas
 for %%B in (%BITLIST%) do (
   for %%P in (CWSHelpCore CWSHelpFmx dclCWSHelpFmx) do call :package %%B "%OUT%\Win%%B" %%P || exit /b 1
   call :program %%B "%OUT%\Win%%B" "" Samples\FmxDemo FmxDemo "%SRC%\Core;%SRC%\Fmx" -DDEBUG || exit /b 1

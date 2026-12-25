@@ -142,34 +142,16 @@ type
     class property ColorSource: TCWSHelpFluentColorSource read FColorSource write SetColorSource;
   end;
 
-/// <summary>AColor over ABackground with AOpacity (0..1).</summary>
-function CWSHelpBlend(AColor, ABackground: TColor; AOpacity: Single): TColor;
-
 implementation
 
 uses
   System.SysUtils,
-  CWSFluentColors, CWSFluentColorsMulti;
+  CWSFluentColors, CWSFluentColorsMulti,
+  CWS.Help.Vcl.Canvas;
 
 const
   PollInterval = 250;
   WM_THEMECHECK = WM_USER + 1;
-
-function CWSHelpBlend(AColor, ABackground: TColor; AOpacity: Single): TColor;
-var
-  LFore, LBack: Cardinal;
-
-  function Mix(AFore, ABack: Byte): Byte;
-  begin
-    Result := Round(ABack + (AFore - ABack) * AOpacity);
-  end;
-
-begin
-  LFore := ColorToRGB(AColor);
-  LBack := ColorToRGB(ABackground);
-  Result := TColor(RGB(Mix(GetRValue(LFore), GetRValue(LBack)),
-    Mix(GetGValue(LFore), GetGValue(LBack)), Mix(GetBValue(LFore), GetBValue(LBack))));
-end;
 
 { TCWSHelpFluentTokens }
 
@@ -247,7 +229,6 @@ end;
 class function TCWSHelpFluentPalette.FromTokens(
   const ATokens: TCWSHelpFluentTokens): TCWSHelpFluentPalette;
 var
-  LRgb: Cardinal;
   LDark: Boolean;
 
   function Pick(ALight, ADark: TColor): TColor;
@@ -259,9 +240,7 @@ var
 
 begin
   Result := Default(TCWSHelpFluentPalette);
-  LRgb := ColorToRGB(ATokens.NeutralBackground1);
-  LDark := GetRValue(LRgb) * 0.299 + GetGValue(LRgb) * 0.587 +
-    GetBValue(LRgb) * 0.114 < 127.5;
+  LDark := CWSHelpIsDarkColor(ATokens.NeutralBackground1);
   Result.IsDark := LDark;
   Result.Surface := ATokens.NeutralBackground1;
   // one step below the surface, as the window background of WinUI is

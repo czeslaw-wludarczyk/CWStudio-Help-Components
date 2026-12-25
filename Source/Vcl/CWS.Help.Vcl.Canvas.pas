@@ -160,6 +160,10 @@ type
 function CWSHelpAlphaToColor(AColor: TAlphaColor): TColor;
 /// <summary>Converts a VCL TColor (RGB or system colour) to an opaque TAlphaColor.</summary>
 function CWSHelpColorToAlpha(AColor: TColor): TAlphaColor;
+/// <summary>AColor over ABackground with AOpacity (0..1).</summary>
+function CWSHelpBlend(AColor, ABackground: TColor; AOpacity: Single): TColor;
+/// <summary>True for a colour that needs light text on it.</summary>
+function CWSHelpIsDarkColor(AColor: TColor): Boolean;
 
 implementation
 
@@ -187,6 +191,30 @@ begin
   TAlphaColorRec(Result).G := GetGValue(LRgb);
   TAlphaColorRec(Result).B := GetBValue(LRgb);
   TAlphaColorRec(Result).A := 255;
+end;
+
+function CWSHelpBlend(AColor, ABackground: TColor; AOpacity: Single): TColor;
+var
+  LFore, LBack: Cardinal;
+
+  function Mix(AFore, ABack: Byte): Byte;
+  begin
+    Result := Round(ABack + (AFore - ABack) * AOpacity);
+  end;
+
+begin
+  LFore := ColorToRGB(AColor);
+  LBack := ColorToRGB(ABackground);
+  Result := TColor(RGB(Mix(GetRValue(LFore), GetRValue(LBack)),
+    Mix(GetGValue(LFore), GetGValue(LBack)), Mix(GetBValue(LFore), GetBValue(LBack))));
+end;
+
+function CWSHelpIsDarkColor(AColor: TColor): Boolean;
+var
+  LRgb: Cardinal;
+begin
+  LRgb := ColorToRGB(AColor);
+  Result := GetRValue(LRgb) * 0.299 + GetGValue(LRgb) * 0.587 + GetBValue(LRgb) * 0.114 < 127.5;
 end;
 
 function FontKey(const AFont: TCWSHelpFont): string;

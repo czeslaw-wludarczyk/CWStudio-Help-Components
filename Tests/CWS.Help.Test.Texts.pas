@@ -93,7 +93,7 @@ begin
     LPolish := TCWSHelpTexts.Create;
     LPolish.Language := hlgPolish;
     Check(LEnglish.Language = hlgEnglish, 'English is the default');
-    CheckEquals(29, Length(TextNames), 'number of texts');
+    CheckEquals(35, Length(TextNames), 'number of texts');
     for LName in TextNames do
     begin
       LText := GetStrProp(LPolish, LName);
@@ -112,6 +112,10 @@ begin
     CheckEquals('Next', LEnglish.NextButton, 'NextButton');
     CheckEquals('No results', LEnglish.NoResults, 'NoResults');
     CheckEquals('Help from a resource', LEnglish.ResourceTitle, 'ResourceTitle');
+    CheckEquals('Undo', LEnglish.EditCommandText(hecUndo), 'first menu command');
+    CheckEquals('Delete', LEnglish.EditCommandText(hecDelete), 'menu command Delete');
+    CheckEquals(LPolish.SelectAll, LPolish.EditCommandText(hecSelectAll), 'last menu command');
+    CheckEquals('Wklej', LPolish.Paste, 'Polish menu command');
     CheckEquals('Spis tre'#$015B'ci', LPolish.Contents, 'Polish letters');
     CheckEquals('Back (Alt+Left)', LEnglish.BackHint, 'BackHint');
     CheckEquals('Forward (Alt+Right)', LEnglish.ForwardHint, 'ForwardHint');

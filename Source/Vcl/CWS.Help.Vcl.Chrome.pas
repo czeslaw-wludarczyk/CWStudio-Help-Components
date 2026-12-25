@@ -92,7 +92,10 @@ type
   private
     FFrame: TCWSHelpEditFrame;
     FPrompt: string;
+    FMenuKeyDown: Boolean;
     procedure SetPrompt(const AValue: string);
+    procedure WMSysKeyDown(var Message: TWMSysKeyDown); message WM_SYSKEYDOWN;
+    procedure WMSysKeyUp(var Message: TWMSysKeyUp); message WM_SYSKEYUP;
     procedure WMPaint(var Message: TWMPaint); message WM_PAINT;
     procedure WMSetFocus(var Message: TWMSetFocus); message WM_SETFOCUS;
     procedure WMKillFocus(var Message: TWMKillFocus); message WM_KILLFOCUS;
@@ -524,6 +527,24 @@ begin
     TextHint := AValue
   else
     Invalidate;
+end;
+
+procedure TCWSHelpEdit.WMSysKeyDown(var Message: TWMSysKeyDown);
+begin
+  if Message.CharCode = VK_F10 then
+    FMenuKeyDown := GetKeyState(VK_SHIFT) < 0;
+  inherited;
+end;
+
+procedure TCWSHelpEdit.WMSysKeyUp(var Message: TWMSysKeyUp);
+begin
+  // Shift+F10 opened the context menu. A menu that is not modal lets the end of the key
+  // through, and Windows would go to the menu bar of the window.
+  if (Message.CharCode = VK_F10) and FMenuKeyDown then
+    Message.Result := 0
+  else
+    inherited;
+  FMenuKeyDown := FMenuKeyDown and (Message.CharCode <> VK_F10);
 end;
 
 procedure TCWSHelpEdit.RepaintPrompt;

@@ -9,6 +9,7 @@ unit CWS.Help.Vcl.Fluent.Chrome;
     edits             TextBox frame (accent line with the focus), query icon
     tabs              SelectorBar items: text over a short accent pill
     rows              TreeViewItem / ListViewItem: rounded, inset, accent pill
+    context menu      TCWSPopupMenu of the library, for the edits
     scroll bars       a thin indicator that expands under the pointer }
 
 interface
@@ -16,8 +17,8 @@ interface
 uses
   System.Classes, System.Types, System.UITypes,
   Winapi.Windows, Winapi.Messages,
-  Vcl.Controls, Vcl.Graphics, Vcl.ExtCtrls,
-  CWS.Help.Core.Canvas, CWS.Help.Vcl.Skin;
+  Vcl.Controls, Vcl.Graphics, Vcl.ExtCtrls, Vcl.StdCtrls, Vcl.Menus,
+  CWS.Help.Core.Canvas, CWS.Help.Core.Texts, CWS.Help.Vcl.Skin;
 
 type
   TCWSHelpFluentChromePainter = class(TCWSHelpChromePainter)
@@ -37,6 +38,7 @@ type
     procedure PaintRow(ACanvas: TCanvas; const ARect: TRect;
       AStates: TCWSHelpChromeStates); override;
     procedure PaintChevron(ACanvas: TCanvas; const ARect: TRect; AExpanded: Boolean); override;
+    function CreateEditMenu(AEdit: TCustomEdit; ATexts: TCWSHelpTexts): TPopupMenu; override;
   end;
 
   TCWSHelpFluentBarPart = (fbpNone, fbpDecrease, fbpIncrease, fbpPageDecrease, fbpPageIncrease,
@@ -96,7 +98,8 @@ implementation
 uses
   System.SysUtils, System.Math,
   Winapi.GDIPAPI, Winapi.GDIPOBJ,
-  CWS.Help.Vcl.Canvas, CWS.Help.Vcl.Fluent.Theme;
+  CWSPopupMenu,
+  CWS.Help.Vcl.Canvas, CWS.Help.Vcl.EditMenu, CWS.Help.Vcl.Fluent.Theme;
 
 const
   BodySize = 14;
@@ -116,6 +119,7 @@ const
   PillThickness = 3;
   RowInsetX = 4;
   RowInsetY = 2;
+  MenuItemHeight = 32;
 
   // scroll bars
   BarSize = 12;
@@ -439,6 +443,30 @@ begin
     LGraphics.Free;
   end;
 end;
+
+function TCWSHelpFluentChromePainter.CreateEditMenu(AEdit: TCustomEdit;
+  ATexts: TCWSHelpTexts): TPopupMenu;
+var
+  LMenu: TCWSPopupMenu;
+  LPalette: TCWSHelpFluentPalette;
+begin
+  LPalette := TCWSHelpFluentTheme.Instance.Palette;
+  LMenu := TCWSPopupMenu.Create(AEdit);
+  LMenu.Font.Name := CWSHelpFluentFontFamily(BodySize);
+  LMenu.Font.Height := BodySize; // positive: the menu scales it for its monitor
+  LMenu.ItemHeight := MenuItemHeight;
+  LMenu.BackgroundColor := LPalette.Surface;
+  LMenu.BorderColor := LPalette.Divider;
+  LMenu.SeparatorColor := LPalette.Divider;
+  LMenu.TextColor := LPalette.Text;
+  LMenu.HighlightColor := LPalette.SubtleHover;
+  LMenu.HighlightTextColor := LPalette.Text;
+  LMenu.ShortCutColor := LPalette.TextDim;
+  LMenu.DisabledTextColor := LPalette.TextDisabled;
+  TCWSHelpChromeEditMenu.AddCommands(LMenu, AEdit, ATexts);
+  Result := LMenu;
+end;
+
 { TCWSHelpFluentScrollBars }
 
 constructor TCWSHelpFluentScrollBars.CreateFor(AControl: TWinControl;

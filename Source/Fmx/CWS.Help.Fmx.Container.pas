@@ -25,7 +25,7 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes,
   System.Generics.Collections,
   FMX.Types, FMX.Graphics, FMX.Controls, FMX.StdCtrls, FMX.Edit, FMX.TreeView, FMX.Layouts,
-  FMX.Objects, FMX.TextLayout,
+  FMX.Objects, FMX.TextLayout, FMX.Menus,
   CWS.Help.Core.Types, CWS.Help.Core.Document, CWS.Help.Core.Layout,
   CWS.Help.Core.Project, CWS.Help.Core.Search, CWS.Help.Core.Viewer, CWS.Help.Core.Texts,
   CWS.Help.Fmx.Canvas, CWS.Help.Fmx.Viewer, CWS.Help.Fmx.Skin;
@@ -120,12 +120,17 @@ type
     property OnStyled: TNotifyEvent read FOnStyled write FOnStyled;
   end;
 
+  TCWSHelpEditMenuEvent = procedure(AEdit: TEdit; const AScreenPos: TPointF) of object;
+
   TCWSHelpStyledEdit = class(TEdit)
   private
     FOnStyled: TNotifyEvent;
     FOnStateChange: TNotifyEvent;
+    FOnMenu: TCWSHelpEditMenuEvent;
     procedure StateChange;
   protected
+    function ShowContextMenu(const ScreenPosition: TPointF): Boolean; override;
+    procedure DialogKey(var Key: Word; Shift: TShiftState); override;
     procedure ApplyStyle; override;
     procedure DoEnter; override;
     procedure DoExit; override;
@@ -135,6 +140,8 @@ type
     property OnStyled: TNotifyEvent read FOnStyled write FOnStyled;
     /// <summary>The focus or the pointer entered or left the edit.</summary>
     property OnStateChange: TNotifyEvent read FOnStateChange write FOnStateChange;
+    /// <summary>Opens the context menu, unless the application assigned a PopupMenu.</summary>
+    property OnMenu: TCWSHelpEditMenuEvent read FOnMenu write FOnMenu;
   end;
 
   /// <summary>Frame around an edit of the container.</summary>
@@ -312,6 +319,7 @@ type
     FTreeItems: TDictionary<TCWSHelpTopic, TCWSHelpStyledTreeItem>;
     FHeadingItems: TList<TCWSHelpStyledTreeItem>;
     FTexts: TCWSHelpTexts;
+    FEditMenu: TPopupMenu;
     /// <summary>The page in place of a topic, to show it again in another language.</summary>
     FPage: TCWSHelpPage;
     FPageArgument: string;
@@ -334,6 +342,7 @@ type
     FOnTextsChange: TNotifyEvent;
     function NewButton(AKind: TCWSHelpChromeButton; AHandler: TNotifyEvent): TCWSHelpFlatButton;
     function NewEdit(AHost: TCWSHelpEditHost): TCWSHelpStyledEdit;
+    procedure EditMenu(AEdit: TEdit; const AScreenPos: TPointF);
     function NewLabel(AParent: TFmxObject; AAlign: TAlignLayout; AWidth: Single): TLabel;
     procedure SetProject(const AValue: TCWSHelpProject);
     procedure SetContentPath(const AValue: string);
@@ -564,7 +573,8 @@ type
 implementation
 
 uses
-  System.Math, System.StrUtils, System.IOUtils, FMX.Forms, FMX.Ani, CWS.Help.Core.Content;
+  System.Math, System.StrUtils, System.IOUtils, FMX.Forms, FMX.Ani, CWS.Help.Core.Content,
+  CWS.Help.Fmx.EditMenu;
 
 type
   TStyledAccess = class(TStyledControl);
@@ -936,6 +946,33 @@ begin
   inherited;
   if Assigned(FOnStyled) then
     FOnStyled(Self);
+end;
+
+function TCWSHelpStyledEdit.ShowContextMenu(const ScreenPosition: TPointF): Boolean;
+begin
+{$IF DEFINED(MSWINDOWS) or DEFINED(OSX) or DEFINED(LINUX)}
+  Result := (PopupMenu = nil) and Assigned(FOnMenu);
+  if Result then
+    FOnMenu(Self, ScreenPosition)
+  else
+{$ENDIF}
+    Result := inherited;
+end;
+
+procedure TCWSHelpStyledEdit.DialogKey(var Key: Word; Shift: TShiftState);
+var
+  LPos: TPointF;
+begin
+  // FMX opens the menu in the middle of the control
+  if IsFocused and (((Key = vkF10) and (Shift = [ssShift])) or
+    ((Key = vkApps) and not (ssAlt in Shift))) then
+  begin
+    LPos := TPointF.Create(EnsureRange(Caret.Pos.X, 0, Width), Height);
+    if ShowContextMenu(LocalToScreen(LPos)) then
+      Key := 0;
+  end;
+  if Key <> 0 then
+    inherited;
 end;
 
 procedure TCWSHelpStyledEdit.StateChange;
@@ -1579,6 +1616,7 @@ begin
   FViewer.OnDocumentChange := nil;
   FTreeOptions.OnChange := nil;
   FTexts.OnChange := nil;
+  FEditMenu.Free;
   ReleaseProject;
   FResultRows.Free;
   FHeadingItems.Free;
@@ -1626,7 +1664,25 @@ begin
   Result.StyledSettings := Result.StyledSettings - [TStyledSetting.FontColor];
   Result.OnStyled := EditApplyStyle;
   Result.OnStateChange := AHost.EditStateChange;
+  Result.OnMenu := EditMenu;
   AHost.FEdit := Result;
+end;
+
+/// <summary>Context menu of the two edits, in place of the light one of FMX.</summary>
+procedure TCWSHelpContainer.EditMenu(AEdit: TEdit; const AScreenPos: TPointF);
+begin
+  // the click on an item comes after Popup, so the menu stays until the next one
+  FreeAndNil(FEditMenu);
+  if FPainter <> nil then
+    FEditMenu := FPainter.CreateEditMenu(AEdit, FTexts);
+  if FEditMenu = nil then
+    FEditMenu := TCWSHelpChromeEditMenu.CreateFor(AEdit, FTexts, FPalette);
+  FEditMenu.PopupComponent := AEdit;
+  FEditMenu.Popup(Round(AScreenPos.X), Round(AScreenPos.Y));
+  { FMX sends no release for the right click that opened the menu: the pointer stays
+    captured and the next click in the window would go to the edit. }
+  if AEdit.Root <> nil then
+    AEdit.Root.SetCaptured(nil);
 end;
 
 procedure TCWSHelpContainer.Loaded;

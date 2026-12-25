@@ -19,6 +19,8 @@ HelpContainer.Viewer.StyleSheet.H1.Color := $FF0B5394;
 
 `SaveToJSON` and `LoadFromJSON` of the style sheet write and read all settings as text. A text with only some of the elements changes only these.
 
+The context menu of the edits *Find in topic* and *Search all topics* follows the help: when the help is dark, the menu is dark. This works in VCL and in FMX, with VCL styles and with the two looks described below. When you assign your own `PopupMenu` to an edit, that menu is used.
+
 ## VCL styles {#vcl-styles}
 
 Only VCL: with `FollowVclStyle` the help takes the colours of the active VCL style. The viewer and the manager have the property. In the manager it replaces `StylePreset`.

@@ -80,6 +80,8 @@ HelpContainer.Texts.SearchAllTopics := 'Search the manual';
 
 For another language, set all texts. In a text of a message, `%s` stands for the path or the topic. In `ResultCount`, `%d` is the number, and a vertical bar separates the form for one result from the form for several: `'%d result|%d results'`. A third form is possible for languages like Polish.
 
+The captions of the context menu of the two edits belong to the texts too: `Undo`, `Cut`, `Copy`, `Paste`, `Delete` and `SelectAll`.
+
 ## Colours in FMX {#chrome}
 
 In VCL the toolbar and the tree are the usual controls of Windows. In FMX the container paints them, and `ChromeTheme` sets their colours: `cctAuto` follows the style sheet of the viewer, `cctLight` and `cctDark` are fixed, `cctCustom` uses the colours assigned to `ChromePalette`.

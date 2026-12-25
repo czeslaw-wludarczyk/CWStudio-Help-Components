@@ -80,6 +80,8 @@ HelpContainer.Texts.SearchAllTopics := 'Szukaj w podręczniku';
 
 Dla innego języka trzeba ustawić wszystkie teksty. W tekście komunikatu `%s` oznacza ścieżkę lub temat. W `ResultCount` `%d` to liczba, a pionowa kreska oddziela kolejne formy. W języku polskim są trzy: `'%d wynik|%d wyniki|%d wyników'`.
 
+Do tekstów należą też polecenia menu kontekstowego obu pól edycyjnych: `Undo`, `Cut`, `Copy`, `Paste`, `Delete` i `SelectAll`.
+
 ## Kolory w FMX {#chrome}
 
 W VCL pasek narzędzi i drzewo to zwykłe kontrolki Windows. W FMX kontener rysuje je sam, a ich kolory ustala `ChromeTheme`: `cctAuto` dopasowuje się do arkusza stylów przeglądarki tekstu, `cctLight` i `cctDark` są stałe, a `cctCustom` używa kolorów przypisanych do `ChromePalette`.

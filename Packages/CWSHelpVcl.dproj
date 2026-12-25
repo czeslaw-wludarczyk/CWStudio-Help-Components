@@ -83,6 +83,7 @@
         <DCCReference Include="..\Source\Vcl\CWS.Help.Vcl.Canvas.pas"/>
         <DCCReference Include="..\Source\Vcl\CWS.Help.Vcl.Skin.pas"/>
         <DCCReference Include="..\Source\Vcl\CWS.Help.Vcl.Chrome.pas"/>
+        <DCCReference Include="..\Source\Vcl\CWS.Help.Vcl.EditMenu.pas"/>
         <DCCReference Include="..\Source\Vcl\CWS.Help.Vcl.Viewer.pas"/>
         <DCCReference Include="..\Source\Vcl\CWS.Help.Vcl.Container.pas"/>
         <DCCReference Include="..\Source\Vcl\CWS.Help.Vcl.HelpForm.pas"/>

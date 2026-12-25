@@ -8,7 +8,9 @@ unit CWS.Help.Fmx.WinUI.EditMenu;
   Attach takes the edit fields that exist at the time of the call: AControl itself
   and everything inside it, also the edits of TCWSFMXTextBox, TCWSFMXMemo and of
   the library's other text controls. A PopupMenu of the application is never
-  replaced. The menu belongs to its edit and is freed with it.
+  replaced. The menu belongs to its edit and is freed with it. The edits of a
+  TCWSHelpContainer are left out: with TCWSHelpWinUISkin the container opens this
+  menu itself, in the language of its Texts.
 
   Colours: those of the WinUI theme around the edit, read when the menu opens. }
 
@@ -16,17 +18,15 @@ interface
 
 uses
   System.Classes, FMX.Types, FMX.Controls, FMX.Menus,
-  CWSFMX.WinUI.PopupMenu;
+  CWSFMX.WinUI.PopupMenu,
+  CWS.Help.Core.Texts;
 
 type
-  TCWSHelpEditCommand = (hecUndo, hecCut, hecCopy, hecPaste, hecDelete, hecSelectAll);
-
   TCWSHelpEditMenu = class(TCWSFMXPopupMenu)
   private
     FItems: array[TCWSHelpEditCommand] of TMenuItem;
     FUndoLine: TMenuItem;
-    procedure AddItem(ACommand: TCWSHelpEditCommand; const AText, AGlyph: string;
-      AKey: TShortCut);
+    procedure AddItem(ACommand: TCWSHelpEditCommand; const AText, AGlyph: string);
     function AddLine: TMenuItem;
     procedure ItemClick(Sender: TObject);
     procedure UpdateItems;
@@ -34,6 +34,8 @@ type
     procedure DoPopup; override;
   public
     constructor Create(AOwner: TComponent); override;
+    /// <summary>Captions of the container in place of those of FMX.</summary>
+    procedure SetTexts(ATexts: TCWSHelpTexts);
     /// <summary>Opens the menu for the edit or memo in PopupComponent.</summary>
     procedure Popup(X, Y: Single); override;
     /// <summary>Gives the menu to AControl and to every edit and memo inside it
@@ -44,9 +46,9 @@ type
 implementation
 
 uses
-  System.UITypes, FMX.Consts, FMX.Platform, FMX.Clipboard, FMX.Text.UndoManager,
-  FMX.Edit, FMX.Edit.Style.New, FMX.Memo, FMX.Memo.Style.New,
-  CWSFMX.WinUI.TextBox, CWSFMX.WinUI.Memo;
+  FMX.Consts, FMX.Edit, FMX.Memo,
+  CWSFMX.WinUI.TextBox, CWSFMX.WinUI.Memo,
+  CWS.Help.Fmx.Container, CWS.Help.Fmx.EditMenu;
 
 type
   /// <summary>Shows its shortcut only: the edit handles the keys itself.</summary>
@@ -55,56 +57,11 @@ type
     procedure DialogKey(var Key: Word; Shift: TShiftState); override;
   end;
 
-const
-  CtrlKey = $4000; // scCtrl
-
 { TShownItem }
 
 procedure TShownItem.DialogKey(var Key: Word; Shift: TShiftState);
 begin
   // see the class
-end;
-
-{ ---- the edit or memo ---- }
-
-function UndoManagerOf(ATarget: TObject): TUndoManager;
-var
-  LPresentation: TObject;
-begin
-  Result := nil;
-  if ATarget is TCustomEdit then
-    LPresentation := TCustomEdit(ATarget).Presentation
-  else if ATarget is TCustomMemo then
-    LPresentation := TCustomMemo(ATarget).Presentation
-  else
-    Exit;
-  // the native presentations of some platforms have no public undo
-  if LPresentation is FMX.Edit.Style.New.TStyledEdit then
-    Result := FMX.Edit.Style.New.TStyledEdit(LPresentation).UndoManager
-  else if LPresentation is FMX.Memo.Style.New.TStyledMemo then
-    Result := FMX.Memo.Style.New.TStyledMemo(LPresentation).UndoManager;
-end;
-
-procedure UndoIn(ATarget: TObject);
-var
-  LPresentation: TObject;
-begin
-  if ATarget is TCustomEdit then
-    LPresentation := TCustomEdit(ATarget).Presentation
-  else
-    LPresentation := TCustomMemo(ATarget).Presentation;
-  if LPresentation is FMX.Edit.Style.New.TStyledEdit then
-    FMX.Edit.Style.New.TStyledEdit(LPresentation).Undo
-  else if LPresentation is FMX.Memo.Style.New.TStyledMemo then
-    FMX.Memo.Style.New.TStyledMemo(LPresentation).Undo;
-end;
-
-function ClipboardHasText: Boolean;
-var
-  LService: IFMXExtendedClipboardService;
-begin
-  Result := TPlatformServices.Current.SupportsPlatformService(IFMXExtendedClipboardService,
-    LService) and LService.HasText;
 end;
 
 { TCWSHelpEditMenu }
@@ -113,25 +70,24 @@ constructor TCWSHelpEditMenu.Create(AOwner: TComponent);
 begin
   inherited;
   Stored := False;
-  AddItem(hecUndo, SEditUndo, #$E7A7, CtrlKey + Ord('Z'));
+  AddItem(hecUndo, SEditUndo, #$E7A7);
   FUndoLine := AddLine;
-  AddItem(hecCut, SEditCut, #$E8C6, CtrlKey + Ord('X'));
-  AddItem(hecCopy, SEditCopy, #$E8C8, CtrlKey + Ord('C'));
-  AddItem(hecPaste, SEditPaste, #$E77F, CtrlKey + Ord('V'));
-  AddItem(hecDelete, SEditDelete, #$E74D, vkDelete);
+  AddItem(hecCut, SEditCut, #$E8C6);
+  AddItem(hecCopy, SEditCopy, #$E8C8);
+  AddItem(hecPaste, SEditPaste, #$E77F);
+  AddItem(hecDelete, SEditDelete, #$E74D);
   AddLine;
-  AddItem(hecSelectAll, SEditSelectAll, '', CtrlKey + Ord('A'));
+  AddItem(hecSelectAll, SEditSelectAll, '');
 end;
 
-procedure TCWSHelpEditMenu.AddItem(ACommand: TCWSHelpEditCommand; const AText, AGlyph: string;
-  AKey: TShortCut);
+procedure TCWSHelpEditMenu.AddItem(ACommand: TCWSHelpEditCommand; const AText, AGlyph: string);
 var
   LItem: TShownItem;
 begin
   LItem := TShownItem.Create(Self);
   LItem.Text := Translate(AText);
   LItem.Icon.Glyph := AGlyph;
-  LItem.ShortCut := AKey;
+  LItem.ShortCut := CWSHelpEditShortCut(ACommand);
   LItem.Tag := Ord(ACommand);
   LItem.OnClick := ItemClick;
   AddObject(LItem);
@@ -145,40 +101,25 @@ begin
   AddObject(Result);
 end;
 
+procedure TCWSHelpEditMenu.SetTexts(ATexts: TCWSHelpTexts);
+var
+  LCommand: TCWSHelpEditCommand;
+begin
+  for LCommand := Low(LCommand) to High(LCommand) do
+    FItems[LCommand].Text := ATexts.EditCommandText(LCommand);
+end;
+
 procedure TCWSHelpEditMenu.UpdateItems;
 var
-  LEdit: TCustomEdit;
-  LMemo: TCustomMemo;
-  LUndo: TUndoManager;
-  LReadOnly, LSecret, LSelected, LAll: Boolean;
+  LCommand: TCWSHelpEditCommand;
+  LEnabled: TCWSHelpEditCommands;
+  LHasUndo: Boolean;
 begin
-  if PopupComponent is TCustomEdit then
-  begin
-    LEdit := TCustomEdit(PopupComponent);
-    LReadOnly := LEdit.ReadOnly;
-    LSecret := LEdit.Password;
-    LSelected := LEdit.SelLength > 0;
-    LAll := LEdit.SelLength >= Length(LEdit.Text);
-  end
-  else if PopupComponent is TCustomMemo then
-  begin
-    LMemo := TCustomMemo(PopupComponent);
-    LReadOnly := LMemo.ReadOnly;
-    LSecret := False;
-    LSelected := LMemo.SelLength > 0;
-    LAll := LMemo.SelLength >= Length(LMemo.Text);
-  end
-  else
-    Exit;
-  LUndo := UndoManagerOf(PopupComponent);
-  FItems[hecUndo].Visible := LUndo <> nil;
-  FUndoLine.Visible := LUndo <> nil;
-  FItems[hecUndo].Enabled := (LUndo <> nil) and not LReadOnly and LUndo.CanUndo;
-  FItems[hecCut].Enabled := LSelected and not LReadOnly and not LSecret;
-  FItems[hecCopy].Enabled := LSelected and not LSecret;
-  FItems[hecPaste].Enabled := not LReadOnly and ClipboardHasText;
-  FItems[hecDelete].Enabled := LSelected and not LReadOnly;
-  FItems[hecSelectAll].Enabled := not LAll;
+  LEnabled := CWSHelpEditCommands(PopupComponent, LHasUndo);
+  FItems[hecUndo].Visible := LHasUndo;
+  FUndoLine.Visible := LHasUndo;
+  for LCommand := Low(LCommand) to High(LCommand) do
+    FItems[LCommand].Enabled := LCommand in LEnabled;
 end;
 
 procedure TCWSHelpEditMenu.DoPopup;
@@ -208,36 +149,8 @@ begin
 end;
 
 procedure TCWSHelpEditMenu.ItemClick(Sender: TObject);
-var
-  LCommand: TCWSHelpEditCommand;
-  LEdit: TCustomEdit;
-  LMemo: TCustomMemo;
 begin
-  LCommand := TCWSHelpEditCommand(TMenuItem(Sender).Tag);
-  if PopupComponent is TCustomEdit then
-  begin
-    LEdit := TCustomEdit(PopupComponent);
-    case LCommand of
-      hecUndo: UndoIn(LEdit);
-      hecCut: LEdit.CutToClipboard;
-      hecCopy: LEdit.CopyToClipboard;
-      hecPaste: LEdit.PasteFromClipboard;
-      hecDelete: LEdit.DeleteSelection;
-      hecSelectAll: LEdit.SelectAll;
-    end;
-  end
-  else if PopupComponent is TCustomMemo then
-  begin
-    LMemo := TCustomMemo(PopupComponent);
-    case LCommand of
-      hecUndo: UndoIn(LMemo);
-      hecCut: LMemo.CutToClipboard;
-      hecCopy: LMemo.CopyToClipboard;
-      hecPaste: LMemo.PasteFromClipboard;
-      hecDelete: LMemo.DeleteSelection;
-      hecSelectAll: LMemo.SelectAll;
-    end;
-  end;
+  CWSHelpRunEditCommand(PopupComponent, TCWSHelpEditCommand(TMenuItem(Sender).Tag));
 end;
 
 class procedure TCWSHelpEditMenu.Attach(AControl: TFmxObject);
@@ -246,6 +159,8 @@ var
   LEdit: TControl;
   LBox: TFmxObject;
 begin
+  if AControl is TCWSHelpContainer then // gives its edits a menu itself
+    Exit;
   if (AControl is TCustomEdit) or (AControl is TCustomMemo) then
   begin
     LEdit := TControl(AControl);

@@ -8,6 +8,7 @@ unit CWS.Help.Fmx.WinUI.Chrome;
     edits             TextBox frame with a query icon at the right
     tabs              SelectorBar items: text over a short accent pill
     rows              TreeViewItem / ListViewItem: rounded, inset, accent pill
+    context menu      TCWSHelpEditMenu, a MenuFlyout for the edits
 
   The library controls are not embedded: the parts of the container keep their
   focus, keys and layout, only their painting changes. TCWSHelpWinUISkin
@@ -17,9 +18,9 @@ interface
 
 uses
   System.Classes, System.Types, System.UITypes,
-  FMX.Types, FMX.Graphics,
+  FMX.Types, FMX.Controls, FMX.Graphics, FMX.Menus,
   CWSFMX.WinUI.Theme,
-  CWS.Help.Fmx.Skin;
+  CWS.Help.Core.Texts, CWS.Help.Fmx.Skin;
 
 type
   TCWSHelpWinUIChromePainter = class(TCWSHelpChromePainter)
@@ -42,13 +43,15 @@ type
       AOpacity: Single); override;
     procedure PaintChevron(ACanvas: TCanvas; const ARect: TRectF; AExpanded: Boolean;
       AOpacity: Single); override;
+    function CreateEditMenu(AEdit: TControl; ATexts: TCWSHelpTexts): TPopupMenu; override;
     property Palette: TCWSFMXPalette read FPalette write FPalette;
   end;
 
 implementation
 
 uses
-  CWSFMX.WinUI.Graphics, CWSFMX.WinUI.TextBox;
+  CWSFMX.WinUI.Graphics, CWSFMX.WinUI.TextBox,
+  CWS.Help.Fmx.WinUI.EditMenu;
 
 const
   // Back, Forward, Home, Up, Down (previous / next topic of the tree)
@@ -251,6 +254,13 @@ begin
     LGlyph := ChevronDown;
   DrawWinUIText(ACanvas, ARect, LGlyph, WinUISymbolFontFamily, ChevronGlyphSize,
     TFontWeight.Regular, FPalette.TextFillPrimary, AOpacity, TTextAlign.Center);
+end;
+
+function TCWSHelpWinUIChromePainter.CreateEditMenu(AEdit: TControl;
+  ATexts: TCWSHelpTexts): TPopupMenu;
+begin
+  Result := TCWSHelpEditMenu.Create(AEdit);
+  TCWSHelpEditMenu(Result).SetTexts(ATexts);
 end;
 
 end.

@@ -35,6 +35,7 @@ uses
   System.SysUtils, System.Classes, System.Types, System.UITypes, System.Generics.Collections,
   Winapi.Windows, Winapi.Messages,
   Vcl.Controls, Vcl.Forms, Vcl.Graphics, Vcl.ExtCtrls, Vcl.ComCtrls, Vcl.StdCtrls, Vcl.Buttons,
+  Vcl.Menus,
   CWS.Help.Core.Document, CWS.Help.Core.Layout, CWS.Help.Core.Project, CWS.Help.Core.Search,
   CWS.Help.Core.Viewer, CWS.Help.Core.Texts, CWS.Help.Vcl.Skin, CWS.Help.Vcl.Chrome, CWS.Help.Vcl.Viewer;
 
@@ -89,6 +90,7 @@ type
     FHeadingNodes: TList<TTreeNode>;
     FAnchorRefs: TObjectList<TAnchorRef>;
     FTexts: TCWSHelpTexts;
+    FEditMenu: TPopupMenu;
     /// <summary>The page in place of a topic, to show it again in another language.</summary>
     FPage: TCWSHelpPage;
     FPageArgument: string;
@@ -189,6 +191,8 @@ type
     procedure FindChange(Sender: TObject);
     procedure FindKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure FindKeyPress(Sender: TObject; var Key: Char);
+    function EditMenuPalette(out APalette: TCWSHelpChromePalette): Boolean;
+    procedure EditContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
     procedure TreeChange(Sender: TObject; Node: TTreeNode);
     procedure QueryChange(Sender: TObject);
     procedure QueryKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -330,7 +334,7 @@ implementation
 
 uses
   System.IOUtils, System.Math, Vcl.Themes,
-  CWS.Help.Core.Content;
+  CWS.Help.Core.Types, CWS.Help.Core.Content, CWS.Help.Vcl.Canvas, CWS.Help.Vcl.EditMenu;
 
 const
   GlyphBack = #$E72B;
@@ -430,6 +434,7 @@ begin
   FFindEdit.OnChange := FindChange;
   FFindEdit.OnKeyDown := FindKeyDown;
   FFindEdit.OnKeyPress := FindKeyPress;
+  FFindEdit.OnContextPopup := EditContextPopup;
 
   FCountLabel := TLabel.Create(Self);
   FCountLabel.Name := 'CountLabel';
@@ -516,6 +521,7 @@ begin
   FQueryEdit.OnChange := QueryChange;
   FQueryEdit.OnKeyDown := QueryKeyDown;
   FQueryEdit.OnKeyPress := QueryKeyPress;
+  FQueryEdit.OnContextPopup := EditContextPopup;
 
   FResultInfo := TLabel.Create(Self);
   FResultInfo.Name := 'ResultInfo';
@@ -579,6 +585,7 @@ begin
   FAnchorRefs.Free;
   FTreeOptions.OnChange := nil;
   FTexts.OnChange := nil;
+  FEditMenu.Free;
   inherited; // destroys the controls that use FChrome and FTreeOptions
   FChrome.Free;
   FAppliedOptions.Free;
@@ -1983,6 +1990,77 @@ procedure TCWSHelpContainer.FindKeyPress(Sender: TObject; var Key: Char);
 begin
   if (Key = #13) or (Key = #27) then
     Key := #0;
+end;
+
+/// <summary>Colours for the context menu of the edits. False = it is painted by Windows
+/// or by the VCL style.</summary>
+function TCWSHelpContainer.EditMenuPalette(out APalette: TCWSHelpChromePalette): Boolean;
+var
+  LStyle: TCustomStyleServices;
+  LSheetBack: TAlphaColor;
+  LBack, LText: TColor;
+begin
+  APalette := FChromePalette;
+  if FChrome <> nil then
+    Exit(True);
+  LStyle := StyleServices(Self);
+  if LStyle.Enabled and not LStyle.IsSystemStyle then
+  begin
+    if shMenus in TStyleManager.SystemHooks then
+      Exit(False);
+    LBack := LStyle.GetSystemColor(clWindow);
+    LText := LStyle.GetSystemColor(clWindowText);
+  end
+  else
+  begin
+    // the native chrome has no dark colours, only the viewer has
+    LSheetBack := FViewer.StyleSheet.Body.BackColor;
+    LBack := CWSHelpAlphaToColor(LSheetBack);
+    if CWSHelpIsNullColor(LSheetBack) or not CWSHelpIsDarkColor(LBack) then
+      Exit(False);
+    LText := CWSHelpAlphaToColor(FViewer.StyleSheet.Body.Color);
+  end;
+  APalette.InputBack := LBack;
+  APalette.Text := LText;
+  APalette.TextDim := CWSHelpBlend(LText, LBack, 0.65);
+  APalette.Border := CWSHelpBlend(LText, LBack, 0.2);
+  APalette.Hover := CWSHelpBlend(LText, LBack, 0.13);
+  Result := True;
+end;
+
+/// <summary>Context menu of the two edits, in place of the light one of Windows. A
+/// PopupMenu or an OnContextPopup of the application wins.</summary>
+procedure TCWSHelpContainer.EditContextPopup(Sender: TObject; MousePos: TPoint;
+  var Handled: Boolean);
+var
+  LEdit: TCWSHelpEdit;
+  LMenu: TCWSHelpChromeEditMenu;
+  LPalette: TCWSHelpChromePalette;
+begin
+  LEdit := Sender as TCWSHelpEdit;
+  if LEdit.PopupMenu <> nil then
+    Exit;
+  Handled := True;
+  if LEdit.CanFocus and not LEdit.Focused then
+    LEdit.SetFocus;
+  // the click on an item comes after Popup, so the menu stays until the next one
+  FreeAndNil(FEditMenu);
+  if FChrome <> nil then
+    FEditMenu := FChrome.Painter.CreateEditMenu(LEdit, FTexts);
+  if FEditMenu = nil then
+  begin
+    LMenu := TCWSHelpChromeEditMenu.CreateFor(LEdit, FTexts);
+    FEditMenu := LMenu;
+    if EditMenuPalette(LPalette) then
+      LMenu.SetPalette(LPalette, CurrentPPI);
+  end;
+  if (MousePos.X = -1) and (MousePos.Y = -1) then // opened with the keyboard
+  begin
+    GetCaretPos(MousePos);
+    MousePos.Y := LEdit.ClientHeight;
+  end;
+  MousePos := LEdit.ClientToScreen(MousePos);
+  FEditMenu.Popup(MousePos.X, MousePos.Y);
 end;
 
 procedure TCWSHelpContainer.NextClick(Sender: TObject);
