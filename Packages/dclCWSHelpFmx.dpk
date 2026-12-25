@@ -33,6 +33,7 @@ package dclCWSHelpFmx;
 requires
   rtl,
   fmx,
+  vcl,
   designide,
   CWSHelpCore,
   CWSHelpFmx;

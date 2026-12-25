@@ -112,8 +112,10 @@ type
     /// frees it. Call Load (or LoadFromJSON / AutoBuild) afterwards.</summary>
     constructor Create(ASource: TCWSHelpContentSource; AOwnsSource: Boolean = True);
     destructor Destroy; override;
-    /// <summary>Convenience: folder or .zip file (by extension), loaded.</summary>
-    class function CreateFromPath(const APath: string): TCWSHelpProject; static;
+    /// <summary>Convenience: folder or .zip file (by extension), loaded. A zip file
+    /// stays open until the project is freed, except with AInMemory.</summary>
+    class function CreateFromPath(const APath: string;
+      AInMemory: Boolean = False): TCWSHelpProject; static;
     /// <summary>Loads help.json / toc.json or auto-builds a flat project.</summary>
     procedure Load;
     procedure LoadFromJSON(const AJSON: string);
@@ -492,12 +494,13 @@ begin
   inherited;
 end;
 
-class function TCWSHelpProject.CreateFromPath(const APath: string): TCWSHelpProject;
+class function TCWSHelpProject.CreateFromPath(const APath: string;
+  AInMemory: Boolean): TCWSHelpProject;
 var
   LSource: TCWSHelpContentSource;
 begin
   if SameText(ExtractFileExt(APath), '.zip') and FileExists(APath) then
-    LSource := TCWSHelpZipSource.Create(APath)
+    LSource := TCWSHelpZipSource.Create(APath, AInMemory)
   else
     LSource := TCWSHelpFolderSource.Create(APath);
   Result := TCWSHelpProject.Create(LSource, True);

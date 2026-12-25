@@ -12,7 +12,8 @@ implementation
 {$R '..\Design\Res\CWS.Help.Palette.dcr'}
 
 uses
-  System.Classes, DesignIntf, DesignEditors, Vcl.Controls,
+  System.SysUtils, System.Classes, System.UITypes, Vcl.Controls, Vcl.Dialogs,
+  DesignIntf, DesignEditors, ToolsAPI, CWS.Help.Core.Content,
   CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Container, CWS.Help.Vcl.HelpForm;
 
 type
@@ -22,6 +23,8 @@ type
   public
     procedure RequiresUnits(Proc: TGetStrProc); override;
   end;
+
+{$I '..\Design\CWS.Help.DesignEditors.inc'}
 
 procedure TCWSHelpSelectionEditor.RequiresUnits(Proc: TGetStrProc);
 begin
@@ -38,6 +41,13 @@ begin
   RegisterComponents('CWS Help', [TCWSHelpViewer, TCWSHelpContainer, TCWSHelpManager]);
   RegisterSelectionEditor(TCWSHelpViewer, TCWSHelpSelectionEditor);
   RegisterSelectionEditor(TCWSHelpContainer, TCWSHelpSelectionEditor);
+  RegisterHelpEditors;
 end;
+
+initialization
+  CWSHelpRegisterDesignFolder(ProjectFolder);
+
+finalization
+  CWSHelpUnregisterDesignFolder(ProjectFolder);
 
 end.

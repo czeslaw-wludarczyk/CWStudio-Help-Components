@@ -11,6 +11,10 @@ unit CWS.Help.Fmx.Container;
     ContentPath   folder or .zip file (owned project); ContentFolder is an
                   alias kept for compatibility
 
+  In the form designer ContentPath is shown as well (tree and home topic). The
+  content is read and closed again, nothing is written or kept open. Errors,
+  ResourceName (which exists at run time only) and an empty container show a text.
+
   The chrome (toolbar, tabs, tree, search box and results) is painted with
   its own palette and follows the style sheet of the viewer (ChromeTheme). A
   ChromePainterClass (CWS.Help.Fmx.Skin) replaces how its parts are drawn. }
@@ -349,6 +353,7 @@ type
     function GetOwnsProject: Boolean;
     procedure ReleaseProject;
     procedure ActivateProject;
+    procedure OpenHome;
     procedure ProjectChanged(Sender: TObject);
     function AllTreeItems: TArray<TCWSHelpStyledTreeItem>;
     function NewTreeItem(const AText: string): TCWSHelpStyledTreeItem;
@@ -509,7 +514,8 @@ type
     property OnMouseEnter;
     property OnMouseLeave;
     property Viewer: TCWSHelpViewer read FViewer;
-    /// <summary>Folder or .zip file with the help content (help.json or *.md);
+    /// <summary>Folder or .zip file with the help content (help.json or *.md), also
+    /// shown in the form designer;
     /// the container creates and owns the project.</summary>
     property ContentPath: string read FContentPath write SetContentPath;
     /// <summary>Alias of ContentPath.</summary>
@@ -558,6 +564,8 @@ type
   end;
 
 const
+  EmptyContainerHint = 'Set **ContentPath** to a folder or a `.zip` file with the help.' + sLineBreak +
+    sLineBreak + '*This hint is shown in the designer only.*';
   /// <summary>Headings in the tree of the built-in look.</summary>
   HeadingFontSize = 11;
   OverlayBarWidth = 16; // room for scroll bars over the tree and the results
@@ -1493,6 +1501,7 @@ begin
 
   FViewer := TCWSHelpViewer.Create(Self);
   FViewer.Name := 'Viewer';
+  FViewer.DesignHint := EmptyContainerHint;
   FViewer.SetSubComponent(True);
   FViewer.Stored := False;
   FViewer.Parent := Self;
@@ -1569,8 +1578,7 @@ end;
 procedure TCWSHelpContainer.Loaded;
 begin
   inherited;
-  if not (csDesigning in ComponentState) then
-    Reload;
+  Reload;
   ApplyChrome;
 end;
 
@@ -1604,7 +1612,7 @@ begin
   if AValue <> FContentPath then
   begin
     FContentPath := AValue;
-    if ComponentState * [csLoading, csDesigning] = [] then
+    if not (csLoading in ComponentState) then
       Reload;
   end;
 end;
@@ -1614,7 +1622,7 @@ begin
   if AValue <> FResourceName then
   begin
     FResourceName := AValue;
-    if ComponentState * [csLoading, csDesigning] = [] then
+    if not (csLoading in ComponentState) then
       Reload;
   end;
 end;
@@ -1622,6 +1630,8 @@ end;
 procedure TCWSHelpContainer.SetHomeTopic(const AValue: string);
 begin
   FHomeTopic := AValue;
+  if (csDesigning in ComponentState) and not (csLoading in ComponentState) then
+    Reload;
 end;
 
 procedure TCWSHelpContainer.SetShowOutline(const AValue: Boolean);
@@ -1900,20 +1910,28 @@ begin
 end;
 
 procedure TCWSHelpContainer.Reload;
+var
+  LPath: string;
+  LDesigning: Boolean;
 begin
   ReleaseProject;
+  FViewer.ShowMessagePage('', '');
+  LDesigning := csDesigning in ComponentState;
   if FExternalProject = nil then
   try
-    if FResourceName <> '' then
+    LPath := CWSHelpResolvePath(FContentPath, LDesigning);
+    if (FResourceName <> '') and LDesigning then
+      ShowMessagePage('Help from a resource', 'The content is in the resource `' + FResourceName +
+        '`, which is linked into the application. It is shown at run time only.')
+    else if FResourceName <> '' then
     begin
       FOwnedProject := TCWSHelpProject.Create(TCWSHelpResourceSource.Create(FResourceName), True);
       FOwnedProject.Load;
     end
-    else if (FContentPath <> '') and (TDirectory.Exists(FContentPath) or
-      TFile.Exists(FContentPath)) then
-      FOwnedProject := TCWSHelpProject.CreateFromPath(FContentPath)
-    else if FContentPath <> '' then
-      ShowMessagePage('Help content not found', 'The path `' + FContentPath + '` does not exist.');
+    else if (LPath <> '') and (TDirectory.Exists(LPath) or TFile.Exists(LPath)) then
+      FOwnedProject := TCWSHelpProject.CreateFromPath(LPath, LDesigning)
+    else if LPath <> '' then
+      ShowMessagePage('Help content not found', 'The path `' + LPath + '` does not exist.');
   except
     on E: Exception do
     begin
@@ -1925,9 +1943,23 @@ begin
     FOwnedProject.OnChange := ProjectChanged;
   ActivateProject;
   BuildTree;
-  if FActive <> nil then
-    GoHome;
+  OpenHome;
   UpdateBreadcrumbs;
+end;
+
+/// <summary>The end of Reload: a home topic that cannot be read is a message.</summary>
+procedure TCWSHelpContainer.OpenHome;
+begin
+  if FActive = nil then
+    Exit;
+  try
+    GoHome;
+    if (FCurrentTopic = nil) and (csDesigning in ComponentState) then
+      ShowMessagePage('No help topics', 'The content has neither a `help.json` with topics nor `*.md` files.');
+  except
+    on E: EStreamError do
+      ShowMessagePage('Help content cannot be loaded', E.Message);
+  end;
 end;
 
 procedure TCWSHelpContainer.RefreshProject;
@@ -2319,7 +2351,7 @@ end;
 
 procedure TCWSHelpContainer.ShowMessagePage(const ATitle, AText: string);
 begin
-  FViewer.Markdown := '# ' + ATitle + sLineBreak + sLineBreak + AText;
+  FViewer.ShowMessagePage(ATitle, AText);
 end;
 
 procedure TCWSHelpContainer.DoTopicChange(const ATopic: string);

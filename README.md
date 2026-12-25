@@ -28,6 +28,7 @@ Source\Vcl       VCL adapter: canvas, viewer, container, help form/manager, Reg
 Source\Vcl\Fluent Fluent look of the VCL controls (needs the CWStudio Components Library)
 Source\Fmx       FMX adapter: canvas, viewer, container, help form/manager, platform, Reg
 Source\Fmx\WinUI WinUI 3 look of the FMX controls (needs the CWStudio FMX Components Library)
+Source\Design    Property and component editors of both design packages (one include file)
 Source\Design\Res Palette icons of both design packages (`MakeIcons.ps1` draws them and writes the .dcr)
 Packages         CWSHelpCore / CWSHelpVcl / CWSHelpFmx / CWSHelpVclFluent / CWSHelpFmxWinUI (runtime), dclCWSHelpVcl / dclCWSHelpFmx (design-time)
 Tests            console test runner for the Core (CWSHelpCoreTests.dpr, no DUnitX)
@@ -36,8 +37,6 @@ CWSHelpComponents.groupproj  all packages for the IDE
 Install.bat      builds the packages and installs them into RAD Studio (Install.ps1)
 build.bat        builds, demos, tests and the help editor for developers; output goes to build\
 ```
-
-## Architecture
 
 ## Installation
 
@@ -101,6 +100,8 @@ would replace the installed one. `Install.bat` does not use the library path and
 
 The runtime packages have the `$LIBSUFFIX AUTO` suffix, so they match the IDE version. Applications link
 the units statically or use run-time packages.
+
+## Architecture
 
 ```
  Markdown text
@@ -258,7 +259,7 @@ lookup is case-insensitive (also on case-sensitive file systems).
 | Class | Content |
 |---|---|
 | `TCWSHelpFolderSource.Create(Dir)` | a directory on disk (including sub folders) |
-| `TCWSHelpZipSource.Create(FileName)` / `.Create(Stream, OwnsStream)` | a zip archive (`System.Zip`) |
+| `TCWSHelpZipSource.Create(FileName [, InMemory])` / `.Create(Stream, OwnsStream)` | a zip archive (`System.Zip`). `InMemory = True` reads the file at once and leaves it unlocked |
 | `TCWSHelpResourceSource.Create('HELP' [, HInstance])` | a zip linked into the executable as `RCDATA` |
 
 ```pascal
@@ -422,6 +423,8 @@ Units: `CWS.Help.Vcl.Viewer`, `CWS.Help.Vcl.Container`, `CWS.Help.Vcl.HelpForm`
    `contexts` of the topics in `help.json`,
 4. press F1. The shared `TCWSHelpForm` opens at the matching topic.
 
+The manager stays inactive in the designer, also with `Active = True`.
+
 ```pascal
 uses CWS.Help.Core.Style, CWS.Help.Vcl.HelpForm;
 
@@ -441,7 +444,8 @@ HelpManager.ShowSearch('database');
 ```
 
 **Embedded help.** Put a `TCWSHelpContainer` on a form (toolbar, contents tree, full-text search
-and the viewer):
+and the viewer) and choose the content with the `...` button of `ContentPath`. The designer shows it at
+once, see [Preview in the designer](#design-preview). The same in code:
 
 ```pascal
 uses CWS.Help.Vcl.Container;
@@ -455,13 +459,15 @@ Help.GoTopic('install', 'requirements');
 Help.Viewer.Zoom := 120;                       // the inner viewer is published
 ```
 
-**Viewer only.** `TCWSHelpViewer` shows a single Markdown document (no project, no navigation):
+**Viewer only.** `TCWSHelpViewer` shows a single Markdown document (no project, no navigation). Put it on
+a form and choose the file with the `...` button of `FileName`, or type Markdown into `Lines`.
+`BaseDirectory` alone shows nothing: it is only the folder of the images. In code:
 
 ```pascal
 uses CWS.Help.Vcl.Viewer;
 
-Viewer.BaseDirectory := 'C:\Help';       // relative image paths
-Viewer.LoadFromFile('C:\Help\index.md'); // or Viewer.Markdown := '# Title', or Viewer.Lines.Text := ...
+Viewer.FileName := 'C:\Help\index.md';  // images are searched in C:\Help; or Viewer.Markdown := '# Title',
+                                        // or Viewer.Lines.Text := ...
 Viewer.StyleSheet.LoadPreset(hspDark);
 if Viewer.FindText('license') > 0 then Viewer.FindNext;
 ```
@@ -508,10 +514,29 @@ Help.Viewer.StyleSheet.LoadPreset(hspDark);     // chrome follows the style shee
 ```pascal
 uses CWS.Help.Fmx.Viewer;
 
-Viewer.BaseDirectory := 'C:\Help';
-Viewer.LoadFromFile('C:\Help\index.md');         // or Viewer.Markdown := '# Title', or Viewer.Lines.Text := ...
+Viewer.FileName := 'C:\Help\index.md';          // or Viewer.Markdown := '# Title', or Viewer.Lines.Text := ...
 Viewer.FindText('license');
 ```
+
+### Preview in the designer {#design-preview}
+
+Both design packages show the real content on the form, in VCL and in FMX:
+
+* `TCWSHelpViewer` shows the file of `FileName`, or `Lines`.
+* `TCWSHelpContainer` shows the contents tree and the home topic of `ContentPath`. Links, buttons and the
+  search do nothing there. A `ResourceName` cannot be read in the IDE, because the resource is linked into the
+  application; a note says so.
+* A control without content shows a hint about what to set. The hint exists in the designer only.
+* A missing or damaged file or folder gives a short message in the control. The form still opens.
+
+The form file contains only the paths, never the loaded text. Files are read once and not kept open, so
+another program can change or delete them. After such a change choose **Reload help** from the context menu
+of the control.
+
+`FileName`, `BaseDirectory` and `ContentPath` (also the one of the manager) have a `...` button. The buttons
+store full paths. A relative path can be typed: the designer resolves it against the folder of the **active
+project**, the program against its current directory. For files next to the program set the path in code:
+`ExtractFilePath(ParamStr(0)) + 'Help'`.
 
 ### Using your own project object
 
@@ -540,20 +565,37 @@ smooth wheel scrolling, keyboard navigation, selection, copy, zoom and search.
 
 | Member | Notes |
 |---|---|
-| `Lines: TStrings` | Markdown source (published, stored in the form) |
+| `FileName` | Markdown file to show, loaded when it is set and when the form is loaded, see [below](#viewer-filename) |
+| `Lines: TStrings` | Markdown source (published, stored in the form unless it comes from `FileName`) |
 | `Markdown: string` | same text as one string (public) |
 | `StyleSheet: TCWSHelpStyleSheet` | element styles; `StyleSheet.LoadPreset(hspLight / hspDark)` |
-| `BaseDirectory` | folder for relative image paths |
+| `BaseDirectory` | folder for relative image paths; empty = folder of the loaded file. It shows no content by itself |
 | `RenderMode` (`hrmAuto`, `hrmDirect2D`, `hrmGDI`) | VCL only; `IsUsingGdi` tells what is in use |
 | `FollowVclStyle` | derives body colours and the light/dark preset from the active VCL style |
 | `Zoom` | 25..500 %, default 100; `ZoomIn`, `ZoomOut`, `ZoomReset` |
 | `WrapCodeBlocks`, `HighlightCode`, `SmoothScrolling`, `BorderStyle` | |
 | Events | `OnLinkClick(Target, var Handled)`, `OnTopicLink(Topic, Anchor)`, `OnAppLink(Action, Params)`, `OnResolveImage(Source, var FileName, var Stream)` (the viewer frees the stream), `OnDocumentChange` |
-| Loading | `LoadFromFile`, `LoadFromStream`, `Clear`, `LoadDocument(Doc, Project, Topic)` (not owned), `ShowTopic(Project, Topic, Anchor)`, `DetachProject(Project)` |
+| Loading | `Reload` (reads `FileName` again), `LoadFromFile`, `LoadFromStream`, `Clear`, `LoadDocument(Doc, Project, Topic)` (not owned), `ShowTopic(Project, Topic, Anchor)`, `DetachProject(Project)` |
 | Navigation | `ScrollToAnchor`, `ScrollToTop`, `ScrollTo(X, Y)`, `ScrollBy(DX, DY)`, `ScrollX`, `ScrollY`: logical pixels, independent of the zoom |
 | Search | `FindText(Text, Options)` returns the match count, `FindTextFromAnchor`, `FindNext`, `FindPrevious`, `ClearFind`, `MatchCount`, `CurrentMatch` |
 | Other | `SelectAll`, `ClearSelection`, `CopyToClipboard`, `SelectedText`, `InvalidateLayout`, `Document`, `Project`, `Topic`, `ContentWidth`, `ContentHeight` |
+| `ShowMessagePage(Title, Text)` | shows a message instead of the content without changing `Lines`; two empty strings remove it |
+| `DesignHint` | text of an empty viewer in the designer (public) |
 | `ScrollBarsClass` | own scroll bars painted over the content (`CWS.Help.Vcl.Skin`); nil = native ones (public, not published) |
+
+#### FileName, Lines and BaseDirectory {#viewer-filename}
+
+* While `FileName` is set, the text comes from that file. `Lines` and `Markdown` return it, but it is not
+  stored in the form. When a form file contains both, the file wins.
+* Any other content empties `FileName`: a change of `Lines` or `Markdown`, `LoadFromFile`, `LoadFromStream`,
+  `Clear`, `LoadDocument` and `ShowTopic`. So editing `Lines` of a loaded file in the Object Inspector turns
+  the text into text of the form; set `BaseDirectory` then if it has relative images.
+* `FileName := ''` empties the viewer if it showed a file.
+* Images are searched in `BaseDirectory` if it is set, else in the folder of the file.
+* A missing or unreadable file raises no exception, neither in the designer nor at run time: the viewer shows a
+  message, `Lines` is empty and `FileName` keeps its value. This is how the container treats a wrong
+  `ContentPath`. `LoadFromFile` does raise an exception.
+* A relative path is relative to the current directory at run time and to the project folder in the designer.
 
 ### TCWSHelpContainer (`CWS.Help.Vcl.Container`, `TCustomPanel`)
 
@@ -572,7 +614,7 @@ anchor and scroll position.
 | `CurrentTopic` (id), `Topic` | the topic that is shown |
 | `CanGoBack`, `CanGoForward`, `ClearHistory` | |
 | `FocusSearch`, `ShowSearchTab(Text)`, `ShowContentsTab`, `OpenSearchResult(Index)`, `SearchResultCount` | |
-| `Reload`, `RefreshProject` | load the content again; update the view after changing an external project |
+| `Reload`, `RefreshProject` | load the content again; update the view after changing an external project. Content that cannot be loaded gives a message in the viewer, not an exception |
 | Events | `OnLinkClick`, `OnTopicLink(Topic, Anchor, var Handled)` (before the container navigates), `OnAppLink`, `OnResolveImage`, `OnTopicChange(Sender, Topic)` |
 | `ChromePainterClass`, `ChromePalette`, `ChromePainter`, `ScrollBarsClass` | another look of the toolbar, tabs, edits, tree and results (`CWS.Help.Vcl.Skin`); nil = native look, which does not use `ChromePalette` (public, not published) |
 
@@ -968,6 +1010,8 @@ mode and zoom. Debug builds report memory leaks on exit.
 
 ## Known limitations / TODO
 
+* **Designer**: relative paths are resolved against the active project, also for a form of another project of
+  the group. Changed help files are shown after **Reload help** or after the form is opened again.
 * **VCL**: scroll bars are not skinned when a custom VCL style is active (native bars are used; the
   Fluent look has its own).
 * **Fluent look**: headings are bold and there are no hover animations, as in the WinUI look. Rows of the

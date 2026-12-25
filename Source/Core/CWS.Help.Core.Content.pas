@@ -93,8 +93,9 @@ type
     procedure OpenZip(AStream: TStream; AOwnsStream: Boolean);
     constructor CreateEmpty;
   public
-    /// <summary>Opens a zip file (kept open until the source is freed).</summary>
-    constructor Create(const AFileName: string); overload;
+    /// <summary>Opens a zip file. It is kept open until the source is freed, or with
+    /// AInMemory read at once and closed, so that it can be replaced meanwhile.</summary>
+    constructor Create(const AFileName: string; AInMemory: Boolean = False); overload;
     /// <summary>Uses a zip in a stream; the stream must stay alive unless
     /// AOwnsStream is True (then the source frees it).</summary>
     constructor Create(AStream: TStream; AOwnsStream: Boolean); overload;
@@ -113,6 +114,24 @@ type
     class function ResourceExists(const AResourceName: string; AInstance: HMODULE = 0): Boolean; static;
   end;
 
+type
+  /// <summary>Returns the folder of the project that is open in the IDE, '' when
+  /// there is none.</summary>
+  TCWSHelpDesignFolderFunc = function: string;
+
+/// <summary>The design-time packages register here what relative paths mean in
+/// the designer. The runtime packages know nothing about the IDE.</summary>
+procedure CWSHelpRegisterDesignFolder(AFunc: TCWSHelpDesignFolderFunc);
+procedure CWSHelpUnregisterDesignFolder(AFunc: TCWSHelpDesignFolderFunc);
+/// <summary>APath as the controls open it. At run time it is unchanged, so a
+/// relative path belongs to the current directory. In the designer (ADesigning) a
+/// relative path belongs to the folder of the project.</summary>
+function CWSHelpResolvePath(const APath: string; ADesigning: Boolean): string;
+/// <summary>Reads a text file (UTF-8, BOM respected) and closes it. Never raises:
+/// False = AText is a short Markdown page with the reason.</summary>
+function CWSHelpLoadTextFile(const AFileName: string; out AText: string): Boolean;
+/// <summary>A page with a heading and a text, for messages in the viewer.</summary>
+function CWSHelpMessagePage(const ATitle, AText: string): string;
 /// <summary>Name for a temporary file in the folder of AFileName.</summary>
 function CWSHelpTempFileName(const AFileName: string): string;
 /// <summary>Moves ASource over ATarget (same folder) in one step; on failure
@@ -129,6 +148,42 @@ uses
   Posix.Stdio,
   {$ENDIF}
   System.Types, System.IOUtils, System.Generics.Defaults;
+
+var
+  GDesignFolders: TArray<TCWSHelpDesignFolderFunc>;
+
+procedure CWSHelpRegisterDesignFolder(AFunc: TCWSHelpDesignFolderFunc);
+begin
+  SetLength(GDesignFolders, Length(GDesignFolders) + 1);
+  GDesignFolders[High(GDesignFolders)] := AFunc;
+end;
+
+procedure CWSHelpUnregisterDesignFolder(AFunc: TCWSHelpDesignFolderFunc);
+var
+  LIndex: Integer;
+begin
+  for LIndex := High(GDesignFolders) downto 0 do
+    if @GDesignFolders[LIndex] = @AFunc then
+      Delete(GDesignFolders, LIndex, 1);
+end;
+
+function CWSHelpResolvePath(const APath: string; ADesigning: Boolean): string;
+var
+  LFolder: string;
+begin
+  Result := APath;
+  if not ADesigning or (APath = '') or (Length(GDesignFolders) = 0) or
+    TPath.IsPathRooted(APath) then
+    Exit;
+  LFolder := GDesignFolders[0]();
+  if LFolder <> '' then
+    Result := ExpandFileName(TPath.Combine(LFolder, APath));
+end;
+
+function CWSHelpMessagePage(const ATitle, AText: string): string;
+begin
+  Result := '# ' + ATitle + sLineBreak + sLineBreak + AText;
+end;
 
 function CWSHelpTempFileName(const AFileName: string): string;
 var
@@ -151,6 +206,21 @@ begin
   if not LMoved then
     raise ECWSHelpContentError.CreateFmt('Cannot replace "%s": %s',
       [ATarget, SysErrorMessage(GetLastError)]);
+end;
+
+/// <summary>All bytes of a file, which others may write or replace meanwhile.</summary>
+function ReadFileBytes(const AFileName: string): TBytes;
+var
+  LStream: TFileStream;
+begin
+  LStream := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyNone);
+  try
+    SetLength(Result, LStream.Size);
+    if Length(Result) > 0 then
+      LStream.ReadBuffer(Result[0], Length(Result));
+  finally
+    LStream.Free;
+  end;
 end;
 
 { TCWSHelpContentSource }
@@ -285,6 +355,26 @@ begin
   end;
   if (Result = '') and (Length(ABytes) - LPreamble > 0) then
     Result := TEncoding.ANSI.GetString(ABytes, LPreamble, Length(ABytes) - LPreamble);
+end;
+
+function CWSHelpLoadTextFile(const AFileName: string; out AText: string): Boolean;
+begin
+  Result := FileExists(AFileName);
+  if not Result then
+  begin
+    AText := CWSHelpMessagePage('Help file not found',
+      'The file `' + AFileName + '` does not exist.');
+    Exit;
+  end;
+  try
+    AText := DecodeText(ReadFileBytes(AFileName));
+  except
+    on E: Exception do
+    begin
+      Result := False;
+      AText := CWSHelpMessagePage('Help file cannot be loaded', E.Message);
+    end;
+  end;
 end;
 
 function TCWSHelpContentSource.ReadText(const APath: string): string;
@@ -425,12 +515,15 @@ begin
   FZip := TZipFile.Create;
 end;
 
-constructor TCWSHelpZipSource.Create(const AFileName: string);
+constructor TCWSHelpZipSource.Create(const AFileName: string; AInMemory: Boolean);
 begin
   CreateEmpty;
   FName := AFileName;
   try
-    OpenZip(TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite), True);
+    if AInMemory then
+      OpenZip(TBytesStream.Create(ReadFileBytes(AFileName)), True)
+    else
+      OpenZip(TFileStream.Create(AFileName, fmOpenRead or fmShareDenyWrite), True);
   except
     on E: EFOpenError do
       raise ECWSHelpContentError.CreateFmt('Cannot open help archive "%s": %s', [AFileName, E.Message]);

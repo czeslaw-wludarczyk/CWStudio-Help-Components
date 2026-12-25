@@ -19,6 +19,10 @@ unit CWS.Help.Vcl.Container;
     ContentPath   folder or .zip file (owned project); ContentFolder is an
                   alias kept for compatibility
 
+  In the form designer ContentPath is shown as well (tree and home topic). The
+  content is read and closed again, nothing is written or kept open. Errors,
+  ResourceName (which exists at run time only) and an empty container show a text.
+
   The history stores topic, anchor and scroll position.
 
   The toolbar and the left side are native VCL controls. A ChromePainterClass
@@ -150,6 +154,7 @@ type
     procedure UpdateCrumbs;
     procedure ReleaseProject;
     procedure ActivateProject;
+    procedure OpenHome;
     procedure ShowMessagePage(const ATitle, AText: string);
     procedure ProjectChanged(Sender: TObject);
     procedure RebuildTree;
@@ -264,7 +269,8 @@ type
   published
     /// <summary>The inner viewer (configure style, zoom, render mode here).</summary>
     property Viewer: TCWSHelpViewer read FViewer;
-    /// <summary>Folder or .zip file with help.json and Markdown topics.</summary>
+    /// <summary>Folder or .zip file with help.json and Markdown topics; the form
+    /// designer shows it too.</summary>
     property ContentPath: string read FContentPath write SetContentPath;
     /// <summary>Alias of ContentPath (compatibility).</summary>
     property ContentFolder: string read FContentPath write SetContentPath stored False;
@@ -322,6 +328,8 @@ const
   IconFont = 'Segoe MDL2 Assets';
   CrumbSeparator = '  ' + #$203A + '  ';
   Ellipsis = #$2026;
+  EmptyContainerHint = 'Set **ContentPath** to a folder or a `.zip` file with the help.' + sLineBreak +
+    sLineBreak + '*This hint is shown in the designer only.*';
 
 function DpiPx(AControl: TControl; AValue: Integer): Integer;
 begin
@@ -372,6 +380,7 @@ begin
 
   FCrumbs := TLabel.Create(Self);
   FCrumbs.Name := 'Breadcrumbs';
+  FCrumbs.Caption := ''; // the designer makes the name the text
   FCrumbs.Parent := FToolbar;
   FCrumbs.AutoSize := False;
   FCrumbs.Layout := tlCenter;
@@ -379,6 +388,7 @@ begin
 
   FFindEdit := TCWSHelpEdit.Create(Self);
   FFindEdit.Name := 'FindEdit';
+  FFindEdit.Text := '';
   FFindEdit.Parent := FToolbar;
   FFindEdit.Prompt := 'Find in topic (Ctrl+F)';
   FFindEdit.OnChange := FindChange;
@@ -387,6 +397,7 @@ begin
 
   FCountLabel := TLabel.Create(Self);
   FCountLabel.Name := 'CountLabel';
+  FCountLabel.Caption := '';
   FCountLabel.Parent := FToolbar;
   FCountLabel.AutoSize := False;
   FCountLabel.Layout := tlCenter;
@@ -415,6 +426,7 @@ begin
 
   FViewer := TCWSHelpViewer.Create(Self);
   FViewer.Name := 'Viewer';
+  FViewer.DesignHint := EmptyContainerHint;
   FViewer.SetSubComponent(True);
   FViewer.Parent := Self;
   FViewer.Align := alClient;
@@ -463,6 +475,7 @@ begin
 
   FQueryEdit := TCWSHelpEdit.Create(Self);
   FQueryEdit.Name := 'QueryEdit';
+  FQueryEdit.Text := '';
   FQueryEdit.Parent := FSearchTop;
   FQueryEdit.Align := alClient;
   FQueryEdit.AlignWithMargins := True;
@@ -569,8 +582,7 @@ begin
   HookViewer;
   LayoutToolbar(nil);
   UpdateItemHeight;
-  if not (csDesigning in ComponentState) then
-    Reload;
+  Reload;
 end;
 
 procedure TCWSHelpContainer.CreateParams(var Params: TCreateParams);
@@ -1046,6 +1058,8 @@ end;
 procedure TCWSHelpContainer.SetHomeTopic(const AValue: string);
 begin
   FHomeTopic := AValue;
+  if (csDesigning in ComponentState) and not (csLoading in ComponentState) then
+    Reload;
 end;
 
 { Project handling }
@@ -1075,7 +1089,7 @@ begin
   if FContentPath <> AValue then
   begin
     FContentPath := AValue;
-    if not (csLoading in ComponentState) and not (csDesigning in ComponentState) then
+    if not (csLoading in ComponentState) then
       Reload;
   end;
 end;
@@ -1085,7 +1099,7 @@ begin
   if FResourceName <> AValue then
   begin
     FResourceName := AValue;
-    if not (csLoading in ComponentState) and not (csDesigning in ComponentState) then
+    if not (csLoading in ComponentState) then
       Reload;
   end;
 end;
@@ -1143,12 +1157,14 @@ end;
 
 procedure TCWSHelpContainer.ShowMessagePage(const ATitle, AText: string);
 begin
-  FViewer.Markdown := '# ' + ATitle + sLineBreak + sLineBreak + AText;
+  FViewer.ShowMessagePage(ATitle, AText);
 end;
 
 procedure TCWSHelpContainer.Reload;
 var
   LSource: TCWSHelpContentSource;
+  LPath: string;
+  LDesigning: Boolean;
 begin
   if not FNavBuilt then
   begin
@@ -1156,19 +1172,24 @@ begin
     Exit;
   end;
   ReleaseProject;
+  FViewer.ShowMessagePage('', '');
+  LDesigning := csDesigning in ComponentState;
   if FExternalProject = nil then
   try
-    if FResourceName <> '' then
+    LPath := CWSHelpResolvePath(FContentPath, LDesigning);
+    if (FResourceName <> '') and LDesigning then
+      ShowMessagePage('Help from a resource', 'The content is in the resource `' + FResourceName +
+        '`, which is linked into the application. It is shown at run time only.')
+    else if FResourceName <> '' then
     begin
       LSource := TCWSHelpResourceSource.Create(FResourceName);
       FOwnedProject := TCWSHelpProject.Create(LSource, True);
       FOwnedProject.Load;
     end
-    else if (FContentPath <> '') and (TDirectory.Exists(FContentPath) or
-      TFile.Exists(FContentPath)) then
-      FOwnedProject := TCWSHelpProject.CreateFromPath(FContentPath)
-    else if FContentPath <> '' then
-      ShowMessagePage('Help content not found', 'The path `' + FContentPath + '` does not exist.');
+    else if (LPath <> '') and (TDirectory.Exists(LPath) or TFile.Exists(LPath)) then
+      FOwnedProject := TCWSHelpProject.CreateFromPath(LPath, LDesigning)
+    else if LPath <> '' then
+      ShowMessagePage('Help content not found', 'The path `' + LPath + '` does not exist.');
   except
     on E: Exception do
     begin
@@ -1181,8 +1202,22 @@ begin
   ActivateProject;
   RebuildTree;
   UpdateButtons;
-  if FActive <> nil then
+  OpenHome;
+end;
+
+/// <summary>The end of Reload: a home topic that cannot be read is a message.</summary>
+procedure TCWSHelpContainer.OpenHome;
+begin
+  if FActive = nil then
+    Exit;
+  try
     GoHome;
+    if (FCurrent = nil) and (csDesigning in ComponentState) then
+      ShowMessagePage('No help topics', 'The content has neither a `help.json` with topics nor `*.md` files.');
+  except
+    on E: EStreamError do
+      ShowMessagePage('Help content cannot be loaded', E.Message);
+  end;
 end;
 
 procedure TCWSHelpContainer.RefreshProject;

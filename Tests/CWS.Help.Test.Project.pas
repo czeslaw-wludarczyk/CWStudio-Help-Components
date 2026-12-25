@@ -435,8 +435,122 @@ begin
   end;
 end;
 
+function DesignFolder: string;
+begin
+  Result := SampleContentDir;
+end;
+
+function NoDesignFolder: string;
+begin
+  Result := '';
+end;
+
+procedure TestResolvePath;
+var
+  LFull: string;
+begin
+  LFull := TPath.Combine(SampleContentDir, 'index.md');
+  CheckEquals('index.md', CWSHelpResolvePath('index.md', True), 'not registered');
+  CWSHelpRegisterDesignFolder(NoDesignFolder);
+  try
+    CheckEquals('index.md', CWSHelpResolvePath('index.md', True), 'no project');
+  finally
+    CWSHelpUnregisterDesignFolder(NoDesignFolder);
+  end;
+  CWSHelpRegisterDesignFolder(DesignFolder);
+  CWSHelpRegisterDesignFolder(NoDesignFolder);
+  try
+    CheckEquals(LFull, CWSHelpResolvePath('index.md', True), 'relative to the project');
+    CheckEquals(LFull, CWSHelpResolvePath('img\..\index.md', True), 'with ..');
+    CheckEquals(LFull, CWSHelpResolvePath(LFull, True), 'absolute');
+    CheckEquals('', CWSHelpResolvePath('', True), 'empty');
+    CheckEquals('index.md', CWSHelpResolvePath('index.md', False), 'run time');
+  finally
+    CWSHelpUnregisterDesignFolder(DesignFolder);
+    CWSHelpUnregisterDesignFolder(NoDesignFolder);
+  end;
+  CheckEquals('index.md', CWSHelpResolvePath('index.md', True), 'unregistered');
+end;
+
+procedure TestLoadTextFile;
+var
+  LFile, LText: string;
+  LLock: TFileStream;
+begin
+  LFile := TPath.Combine(TPath.GetTempPath, 'cwshelp-' + TPath.GetGUIDFileName + '.md');
+  Check(not CWSHelpLoadTextFile(LFile, LText), 'missing');
+  Check(LText.StartsWith('# Help file not found') and LText.Contains(LFile), 'missing: page');
+  Check(not CWSHelpLoadTextFile(TPath.GetTempPath, LText), 'a folder');
+  Check(LText.StartsWith('# '), 'a folder: page');
+  try
+    TFile.WriteAllBytes(LFile, TEncoding.UTF8.GetBytes('# Za'#$017C#$00F3#$0142#$0107));
+    Check(CWSHelpLoadTextFile(LFile, LText), 'UTF-8');
+    CheckEquals('# Za'#$017C#$00F3#$0142#$0107, LText, 'UTF-8 text');
+    TFile.WriteAllText(LFile, 'x'#$00F3, TEncoding.UTF8);
+    Check(CWSHelpLoadTextFile(LFile, LText), 'BOM');
+    CheckEquals('x'#$00F3, LText, 'BOM is not text');
+    TFile.WriteAllBytes(LFile, nil);
+    Check(CWSHelpLoadTextFile(LFile, LText), 'empty');
+    CheckEquals('', LText, 'empty text');
+    // open for writing in another program that allows reading
+    LLock := TFileStream.Create(LFile, fmOpenReadWrite or fmShareDenyNone);
+    try
+      Check(CWSHelpLoadTextFile(LFile, LText), 'open elsewhere');
+    finally
+      LLock.Free;
+    end;
+    LLock := TFileStream.Create(LFile, fmOpenReadWrite or fmShareExclusive);
+    try
+      Check(not CWSHelpLoadTextFile(LFile, LText), 'locked');
+      Check(LText.StartsWith('# Help file cannot be loaded'), 'locked: page');
+    finally
+      LLock.Free;
+    end;
+  finally
+    TFile.Delete(LFile);
+  end;
+end;
+
+procedure TestZipInMemory;
+var
+  LZip: TZipFile;
+  LFile: string;
+  LProject: TCWSHelpProject;
+  LFailed: Boolean;
+begin
+  LFile := TPath.Combine(TPath.GetTempPath, 'cwshelp-' + TPath.GetGUIDFileName + '.zip');
+  LZip := TZipFile.Create;
+  try
+    LZip.Open(LFile, zmWrite);
+    LZip.Add(TEncoding.UTF8.GetBytes('# One'), 'one.md');
+    LZip.Close;
+  finally
+    LZip.Free;
+  end;
+  LProject := TCWSHelpProject.CreateFromPath(LFile, True);
+  try
+    TFile.WriteAllText(LFile, 'no zip'); // fails when the project keeps the file open
+    CheckEquals('# One', LProject.TopicText(LProject.FindTopic('one')), 'text');
+    CheckEquals(LFile, LProject.Source.DisplayName, 'name');
+    LFailed := False;
+    try
+      TCWSHelpProject.CreateFromPath(LFile, True).Free;
+    except
+      on E: ECWSHelpContentError do
+        LFailed := E.Message.Contains(LFile);
+    end;
+    Check(LFailed, 'an invalid archive is reported with its name');
+  finally
+    LProject.Free;
+    TFile.Delete(LFile);
+  end;
+end;
+
 procedure RegisterProjectTests(ARunner: TTestRunner);
 begin
+  ARunner.Add('Content.ResolvePath', TestResolvePath);
+  ARunner.Add('Content.LoadTextFile', TestLoadTextFile);
+  ARunner.Add('Content.ZipInMemory', TestZipInMemory);
   ARunner.Add('Content.NormalizePath', TestNormalizePath);
   ARunner.Add('Content.ZipSource', TestZipSource);
   ARunner.Add('Content.MissingFileRaises', TestMissingFileRaises);

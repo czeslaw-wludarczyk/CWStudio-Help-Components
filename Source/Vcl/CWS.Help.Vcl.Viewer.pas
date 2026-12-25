@@ -16,7 +16,7 @@ uses
   Vcl.Controls, Vcl.Graphics, Vcl.Forms, Vcl.Clipbrd,
   CWS.Help.Core.Types, CWS.Help.Core.Document, CWS.Help.Core.Parser,
   CWS.Help.Core.Style, CWS.Help.Core.Canvas, CWS.Help.Core.Layout,
-  CWS.Help.Core.Layout.Types, CWS.Help.Core.Project, CWS.Help.Core.Viewer,
+  CWS.Help.Core.Layout.Types, CWS.Help.Core.Content, CWS.Help.Core.Project, CWS.Help.Core.Viewer,
   CWS.Help.Vcl.Canvas, CWS.Help.Vcl.Skin;
 
 type
@@ -42,6 +42,9 @@ type
     FBuffer: TBitmap;
     FD2DFailed: Boolean;
     FRenderMode: TCWSHelpRenderMode;
+    FFileName: string;
+    FMessage: string;
+    FDesignHint: string;
     FBaseDirectory: string;
     FLoadedDirectory: string;
     FWrapCodeBlocks: Boolean;
@@ -98,6 +101,12 @@ type
     procedure DoResolveImage(Sender: TObject; const ASource: string; var AFileName: string;
       var AStream: TStream);
     procedure LinesChanged(Sender: TObject);
+    function IsLinesStored: Boolean;
+    procedure SetFileName(const AValue: string);
+    procedure LoadNamedFile;
+    procedure SetText(const ALines, AMessage: string);
+    procedure ContentChanged;
+    function ShownText: string;
     procedure StyleSheetChanged(Sender: TObject);
     procedure ApplyVclStyle;
     procedure UpdateProviderBase;
@@ -154,7 +163,15 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    /// <summary>Loads a file once. Unlike the property FileName it raises an exception
+    /// when the file cannot be read.</summary>
     procedure LoadFromFile(const AFileName: string);
+    /// <summary>Reads the file FileName again after it was changed on disk, or the
+    /// images again when FileName is empty.</summary>
+    procedure Reload;
+    /// <summary>Shows a message in place of the content until other content is shown.
+    /// Lines, Markdown and FileName do not change. Two empty strings remove it.</summary>
+    procedure ShowMessagePage(const ATitle, AText: string);
     /// <summary>Loads UTF-8 (with or without BOM) Markdown from a stream.</summary>
     procedure LoadFromStream(AStream: TStream);
     procedure Clear;
@@ -204,6 +221,9 @@ type
     procedure InvalidateLayout;
     property Markdown: string read GetMarkdown write SetMarkdown;
     property SelectedText: string read GetSelectedText;
+    /// <summary>Markdown text an empty viewer shows in the form designer, never at
+    /// run time.</summary>
+    property DesignHint: string read FDesignHint write FDesignHint;
     /// <summary>The parsed document (owned by the viewer; changes on reload).</summary>
     property Document: TCWSHelpDocument read GetDocument;
     property ScrollX: Single read FScrollX;
@@ -218,8 +238,14 @@ type
     /// scroll bars beside it.</summary>
     property ScrollBarsClass: TCWSHelpScrollBarsClass read FScrollBarsClass write SetScrollBarsClass;
   published
-    property Lines: TStrings read GetLines write SetLines;
+    /// <summary>Markdown file that is shown, also in the form designer. A file that
+    /// cannot be read is reported as text in the viewer. Showing anything else (Lines,
+    /// Markdown, LoadFromFile, ShowTopic, ...) empties the property.</summary>
+    property FileName: string read FFileName write SetFileName;
+    /// <summary>Markdown source. Not stored in the form when it comes from FileName.</summary>
+    property Lines: TStrings read GetLines write SetLines stored IsLinesStored;
     property StyleSheet: TCWSHelpStyleSheet read FStyleSheet write SetStyleSheet;
+    /// <summary>Folder of relative image paths; '' = folder of the loaded file.</summary>
     property BaseDirectory: string read FBaseDirectory write SetBaseDirectory;
     property WrapCodeBlocks: Boolean read FWrapCodeBlocks write SetWrapCodeBlocks default False;
     /// <summary>Syntax highlighting of fenced code blocks that declare a language.</summary>
@@ -276,6 +302,8 @@ const
   TimerAutoScroll = 2;
   LineScrollStep = 16;
   DragThreshold = 4;
+  EmptyViewerHint = 'Set **FileName** to a Markdown file or enter text in **Lines**.' + sLineBreak +
+    sLineBreak + '*This hint is shown in the designer only.*';
   D2DERR_RECREATE_TARGET = HRESULT($8899000C);
 
 
@@ -294,6 +322,7 @@ begin
   FOwnsDocument := True;
   FSmoothScrolling := True;
   FCurrentMatch := -1;
+  FDesignHint := EmptyViewerHint;
   FDocumentDirty := True;
   FLayoutDirty := True;
   FLines := TStringList.Create;
@@ -358,6 +387,8 @@ procedure TCWSHelpViewer.Loaded;
 begin
   inherited Loaded;
   ApplyVclStyle;
+  if FFileName <> '' then
+    LoadNamedFile;
   FLayoutDirty := True;
   Invalidate;
 end;
@@ -369,8 +400,25 @@ begin
   Result := FLines;
 end;
 
+function TCWSHelpViewer.IsLinesStored: Boolean;
+begin
+  Result := FFileName = '';
+end;
+
 procedure TCWSHelpViewer.SetLines(AValue: TStrings);
 begin
+  if FFileName <> '' then
+  begin
+    // OK in the editor of the Object Inspector without a change keeps the file
+    if FLines.Equals(AValue) then
+      Exit;
+    // the form file will not know the folder any more: do not show images from it
+    if csDesigning in ComponentState then
+    begin
+      FLoadedDirectory := '';
+      UpdateProviderBase;
+    end;
+  end;
   FLines.Assign(AValue);
 end;
 
@@ -404,7 +452,7 @@ end;
 procedure TCWSHelpViewer.UpdateProviderBase;
 begin
   if FBaseDirectory <> '' then
-    FProvider.BaseDirectory := FBaseDirectory
+    FProvider.BaseDirectory := CWSHelpResolvePath(FBaseDirectory, csDesigning in ComponentState)
   else
     FProvider.BaseDirectory := FLoadedDirectory;
 end;
@@ -578,7 +626,7 @@ begin
     FDocument.Free;
   FDocument := nil;
   FOwnsDocument := True;
-  LNew := TCWSHelpMarkdownParser.ParseText(FLines.Text);
+  LNew := TCWSHelpMarkdownParser.ParseText(ShownText);
   FDocument := LNew;
   FDocumentDirty := False;
   FLayoutDirty := True;
@@ -593,6 +641,14 @@ begin
 end;
 
 procedure TCWSHelpViewer.LinesChanged(Sender: TObject);
+begin
+  FMessage := '';
+  if not (csLoading in ComponentState) then
+    FFileName := '';
+  ContentChanged;
+end;
+
+procedure TCWSHelpViewer.ContentChanged;
 begin
   FProject := nil;
   FTopic := nil;
@@ -643,7 +699,12 @@ begin
   if Assigned(FOnResolveImage) then
     FOnResolveImage(Self, ASource, AFileName, AStream);
   if (AStream = nil) and (AFileName = '') and (FProject <> nil) and (FTopic <> nil) then
+  try
     AStream := FProject.OpenResource(FTopic, ASource);
+  except
+    on EStreamError do
+      AStream := nil; // another program has the file open: shown as a missing image
+  end;
 end;
 
 procedure TCWSHelpViewer.EnsureLayout;
@@ -794,6 +855,91 @@ end;
 
 { Loading }
 
+procedure TCWSHelpViewer.SetFileName(const AValue: string);
+begin
+  if FFileName = AValue then
+    Exit;
+  FFileName := AValue;
+  if csLoading in ComponentState then
+    Exit; // see Loaded
+  if AValue <> '' then
+    LoadNamedFile
+  else
+  begin
+    FLoadedDirectory := '';
+    UpdateProviderBase;
+    SetText('', '');
+  end;
+end;
+
+/// <summary>Shows the file FFileName or the reason why it cannot be shown.</summary>
+procedure TCWSHelpViewer.LoadNamedFile;
+var
+  LFileName, LText: string;
+  LLoaded: Boolean;
+begin
+  LFileName := CWSHelpResolvePath(FFileName, csDesigning in ComponentState);
+  LLoaded := CWSHelpLoadTextFile(LFileName, LText);
+  if LLoaded then
+    FLoadedDirectory := ExtractFilePath(ExpandFileName(LFileName))
+  else
+    FLoadedDirectory := '';
+  UpdateProviderBase;
+  if LLoaded then
+    SetText(LText, '')
+  else
+    SetText('', LText);
+end;
+
+procedure TCWSHelpViewer.Reload;
+begin
+  if FFileName <> '' then
+    LoadNamedFile
+  else
+  begin
+    FProvider.ClearCache;
+    FLayout.ClearImageCache;
+    InvalidateLayout;
+  end;
+end;
+
+procedure TCWSHelpViewer.ShowMessagePage(const ATitle, AText: string);
+var
+  LMessage: string;
+begin
+  LMessage := '';
+  if (ATitle <> '') or (AText <> '') then
+    LMessage := CWSHelpMessagePage(ATitle, AText);
+  if (LMessage = '') and (FMessage = '') then
+    Exit;
+  FMessage := LMessage;
+  ContentChanged;
+end;
+
+/// <summary>Another text or message with a single notification; FileName stays.</summary>
+procedure TCWSHelpViewer.SetText(const ALines, AMessage: string);
+begin
+  FLines.OnChange := nil;
+  try
+    FLines.Text := ALines;
+  finally
+    FLines.OnChange := LinesChanged;
+  end;
+  FMessage := AMessage;
+  ContentChanged;
+end;
+
+/// <summary>What is parsed when the viewer shows no document of a project.</summary>
+function TCWSHelpViewer.ShownText: string;
+begin
+  if FMessage <> '' then
+    Result := FMessage
+  else if (csDesigning in ComponentState) and (FLines.Count = 0) and (FFileName = '') then
+    Result := FDesignHint
+  else
+    Result := FLines.Text;
+end;
+
 procedure TCWSHelpViewer.LoadFromFile(const AFileName: string);
 var
   LStream: TFileStream;
@@ -823,8 +969,11 @@ end;
 procedure TCWSHelpViewer.Clear;
 begin
   FLines.Clear;
-  if (FProject <> nil) or not FOwnsDocument then
+  if (FProject <> nil) or not FOwnsDocument or (FMessage <> '') or (FFileName <> '') then
+  begin
+    FFileName := '';
     LoadDocument(nil);
+  end;
 end;
 
 procedure TCWSHelpViewer.LoadDocument(ADocument: TCWSHelpDocument; AProject: TCWSHelpProject;
@@ -842,11 +991,17 @@ begin
     FProject := nil;
     FTopic := nil;
   end;
-  FLines.OnChange := nil;
-  try
-    FLines.Clear;
-  finally
-    FLines.OnChange := LinesChanged;
+  FMessage := '';
+  // in the designer they are kept: they are in the form file
+  if not (csDesigning in ComponentState) then
+  begin
+    FFileName := '';
+    FLines.OnChange := nil;
+    try
+      FLines.Clear;
+    finally
+      FLines.OnChange := LinesChanged;
+    end;
   end;
   FDocumentDirty := ADocument = nil;
   FLayoutDirty := True;
@@ -1026,7 +1181,8 @@ begin
   LTargetY := EnsureRange(FTargetY + ADY, 0, GetMaxScrollY);
   if ADX <> 0 then
     ScrollTo(FScrollX + ADX, FScrollY);
-  if FSmoothScrolling and HandleAllocated and (LTargetY <> FScrollY) then
+  if FSmoothScrolling and HandleAllocated and not (csDesigning in ComponentState) and
+     (LTargetY <> FScrollY) then
   begin
     FTargetY := LTargetY;
     StartSmoothTimer;
