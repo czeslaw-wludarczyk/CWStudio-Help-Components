@@ -68,4 +68,4 @@ begin
 end;
 ```
 
-- Applications that use one of the two libraries must show the text "Uses CWStudio components by Czesław Włudarczyk".
+- Applications that use CWSHelp or one of the two libraries must show the text "Uses CWStudio components by Czesław Włudarczyk".

@@ -1,9 +1,16 @@
 # CWSHelp
 
+[![RAD Studio 13](https://img.shields.io/badge/RAD%20Studio-13-E62431?logo=delphi&logoColor=white)](#requirements)
+![Frameworks: VCL and FMX](https://img.shields.io/badge/frameworks-VCL%20%7C%20FMX-0078D4)
+[![License: MIT with attribution](https://img.shields.io/badge/license-MIT%20with%20attribution-green)](LICENSE)
+[![Website](https://img.shields.io/badge/website-CWStudio-6B4426.svg)](https://czeslaw-wludarczyk.github.io/product.html?id=help)
+[![Donate: PayPal](https://img.shields.io/badge/donate-PayPal-00457C.svg?logo=paypal)](https://paypal.me/czeslaw80)
+
 CWSHelp is a native help and manual viewer for Delphi applications. It works in **VCL and FMX**
 on Windows, macOS and Linux. You write the content in Markdown with a few extensions. The library
 parses it into a document tree, lays it out with its own engine and draws it through an abstract
-canvas. It does not use Skia, a browser or any third-party library.
+canvas. It does not use Skia, a browser or any third-party library. The optional WinUI 3 / Fluent looks and the
+help editor use the other CWStudio libraries, see [Requirements](#requirements).
 
 The repository contains the framework-independent **Core** (Markdown parser, layout engine,
 styles; Phase 1), the VCL and FMX viewers (Phase 2) and the services of Phase 3: content
@@ -11,6 +18,40 @@ sources (folder, zip, resource), help projects with a table of contents (`help.j
 search, F1 / `System.HelpIntfs` integration, syntax highlighting of code blocks, ready-made
 container controls (toolbar, contents tree, search), help-window managers, design-time packages
 and demo applications for both frameworks.
+
+![The help editor: contents tree, Markdown text and live preview](Docs/Images/editor-light.png)
+
+## Screenshots
+
+| Light | Dark |
+|---|---|
+| ![FMX, WinUI 3 look, light theme](Docs/Images/fmxwinui-light.png) | ![FMX, WinUI 3 look, dark theme](Docs/Images/fmxwinui-dark.png) |
+| ![VCL, Fluent look, light theme](Docs/Images/vclfluent-light.png) | ![VCL, Fluent look, dark theme](Docs/Images/vclfluent-dark.png) |
+
+| VCL, native look (no other library) | FMX, built-in look (no other library) |
+|---|---|
+| ![VCL demo with the native look](Docs/Images/vcl-light.png) | ![FMX demo with the built-in look](Docs/Images/fmx-light.png) |
+
+## Requirements
+
+* **Delphi 13 (RAD Studio 37.0)**.
+* The help components themselves (`CWSHelpCore`, `CWSHelpVcl`, `CWSHelpFmx` and their design-time packages) need
+  **no other library**.
+* The **help editor** and the two modern looks are built on the other CWStudio libraries. Both are free and
+  open source; install the ones you need **before** you run `Install.bat`:
+
+| You want | CWS FMX Components | CWS VCL Components |
+|---|---|---|
+| The components in the native VCL or built-in FMX look | not needed | not needed |
+| **The help editor** (`Tools\CWSHelpEditor.exe`, **Tools > CWS Help Editor**) | **required** | not needed |
+| The WinUI 3 look in FMX (`CWSHelpFmxWinUI`), FmxWinUIDemo | **required** | not needed |
+| The Fluent look in VCL (`CWSHelpVclFluent`), VclFluentDemo | not needed | **required** |
+
+* CWS FMX Components: [CWStudio-FMX-Components-Library](https://github.com/czeslaw-wludarczyk/CWStudio-FMX-Components-Library)
+* CWS VCL Components: [CWStudio-Components-Library](https://github.com/czeslaw-wludarczyk/CWStudio-Components-Library)
+
+Without them the installer skips only the parts that need them and says so. Install the library later and run
+`Install.bat` again to add them.
 
 **Status: Phases 1-3 are done.**
 
@@ -41,7 +82,7 @@ build.bat        builds, demos, tests and the help editor for developers; output
 
 ## Installation
 
-You need Delphi 13 (RAD Studio 37.0). Put the repository into any folder and close the IDE.
+See [Requirements](#requirements) first: the help editor needs the CWStudio FMX Components Library. Put the repository into any folder and close the IDE.
 
 ### One step: Install.bat
 
@@ -774,8 +815,7 @@ variables it uses four times a second (one timer for all skins, only while there
 * With a VCL style the skin wins: `Attach` switches `Viewer.FollowVclStyle` off (freeing the skin
   restores it), and `FollowVclStyle` and `StylePreset` of a skinned manager have no effect.
 
-Applications that use the library must show the text
-"Uses CWStudio components by Czesław Włudarczyk".
+For the author line that applications must show see [License](#license).
 
 ## FMX components
 
@@ -922,8 +962,7 @@ end;
 ```
 
 The scroll bars lie over the content: a thin indicator while there is something to scroll,
-expanded under the pointer. Applications that use the library must show the text
-"Uses CWStudio components by Czesław Włudarczyk".
+expanded under the pointer. For the author line that applications must show see [License](#license).
 
 ### Differences between VCL and FMX
 
@@ -1132,3 +1171,20 @@ mode and zoom. Debug builds report memory leaks on exit.
 * There is no bidirectional or right-to-left text and no complex script shaping beyond what the
   adapter's text API does. Line breaks happen only at spaces, and over-long words are broken by
   character.
+
+## Support the author
+
+If CWSHelp is useful to you, you can support its development: [paypal.me/czeslaw80](https://paypal.me/czeslaw80).
+
+## License
+
+MIT with an attribution requirement (see [`LICENSE`](LICENSE)), the same license as the CWStudio FMX Components
+Library. You may use, change and distribute CWSHelp in any project, also a commercial one, under two conditions:
+
+1. keep the copyright notice and the license text in copies of the source code,
+2. name the author somewhere visible in an application that uses the components, for example in its About box:
+
+> Uses CWStudio components by Czesław Włudarczyk
+
+One such line covers all CWStudio libraries in the application. The two optional libraries have license files of
+their own in their repositories.
