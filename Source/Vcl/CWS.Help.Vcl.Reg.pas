@@ -8,11 +8,11 @@ procedure Register;
 
 implementation
 
-// Palette icons, the same for VCL and FMX (written by Source\Design\Res\MakeIcons.ps1)
+// Palette icons and the logo of the package, the same for VCL and FMX (written by Source\Design\Res\MakeIcons.ps1)
 {$R '..\Design\Res\CWS.Help.Palette.dcr'}
 
 uses
-  System.SysUtils, System.Classes, System.UITypes, Vcl.Controls, Vcl.Dialogs,
+  System.SysUtils, System.Classes, System.UITypes, Vcl.Controls, Vcl.Graphics, Vcl.Dialogs,
   DesignIntf, DesignEditors, ToolsAPI, CWS.Help.Core.Content,
   CWS.Help.Vcl.Viewer, CWS.Help.Vcl.Container, CWS.Help.Vcl.HelpForm;
 
@@ -25,6 +25,12 @@ type
   end;
 
 {$I '..\Design\CWS.Help.DesignEditors.inc'}
+
+const
+  CWSHelpPluginCaption = 'CWStudio Help VCL Components';
+  CWSHelpPluginDescription = 'Help viewer and help system with Markdown topics for VCL applications.';
+
+{$I '..\Design\CWS.Help.SplashScreen.inc'}
 
 procedure TCWSHelpSelectionEditor.RequiresUnits(Proc: TGetStrProc);
 begin
@@ -45,9 +51,12 @@ begin
 end;
 
 initialization
+  RegisterSplashScreen;
+  RegisterAboutBox;
   CWSHelpRegisterDesignFolder(ProjectFolder);
 
 finalization
+  UnregisterAboutBox;
   CWSHelpUnregisterDesignFolder(ProjectFolder);
 
 end.

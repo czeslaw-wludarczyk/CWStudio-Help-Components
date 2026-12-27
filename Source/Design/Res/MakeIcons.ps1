@@ -7,6 +7,8 @@
   Every size has its own drawing on the pixel grid (16, 24, 32 and 128 pixels). The result is
     Icons\<Name>16.bmp, <Name>24.bmp, <Name>32.bmp   32 bits with alpha (not premultiplied)
     Icons\<Name>128.png
+    Icons\Splash24.bmp   24 bits, transparent colour in the corner: the logo of the packages on the splash
+                         screen of the IDE and in Help > About, resource CWSHELP_SPLASH
     CWS.Help.Palette.rc and CWS.Help.Palette.dcr     resource names as in the packages of Delphi:
       TCLASS16, TCLASS (24), TCLASS32 = BITMAP, TCLASS128_PNG = RCDATA
   The script writes the .dcr itself, because brcc32 does not accept bitmaps with 32 bits. The .rc has the
@@ -214,6 +216,41 @@ function Save-EditorIcon([string]$file) {
     [IO.File]::WriteAllBytes($file, $s.ToArray())
 }
 
+# ---------------------------------------------------------------- the logo of the packages
+# Book with a question mark, with the full height of the 24 pixels.
+$SplashDrawing = {
+    Add-Box 1 0 22 24 $Cover 3; Add-Box 5 0 18 19 $Accent 3; Add-Box 5 0 4 19 $Accent
+    Add-Box 5 19 17 4 $Paper; Add-Box 5 21 17 1 $Dim; Add-Question 14 6.5 3.3 2.5 2.2 13.8 2.9
+}
+# The IDE takes the colour of the lower left pixel as transparent, the same one as in the logos of the
+# CWStudio libraries. There is no alpha: a pixel belongs to the logo or it does not.
+$SplashKey = [Drawing.Color]::FromArgb(163, 73, 162)
+
+function Save-SplashBmp([string]$file) {
+    $n = 24
+    $bitmap = New-Object Drawing.Bitmap $n, $n, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $script:G = [Drawing.Graphics]::FromImage($bitmap)
+    $script:G.SmoothingMode = 'AntiAlias'
+    $script:G.PixelOffsetMode = 'Half'
+    & $SplashDrawing
+    $script:G.Dispose()
+    $s = New-Object IO.MemoryStream
+    $w = New-Object IO.BinaryWriter $s
+    # a row has 72 bytes, so it needs no padding
+    $w.Write([byte[]](0x42, 0x4D)); $w.Write([int](54 + 3 * $n * $n)); $w.Write([int]0); $w.Write([int]54)
+    $w.Write([int]40); $w.Write([int]$n); $w.Write([int]$n); $w.Write([int16]1); $w.Write([int16]24)
+    $w.Write([int]0); $w.Write([int](3 * $n * $n)); 1..4 | ForEach-Object { $w.Write([int]0) }
+    for ($y = $n - 1; $y -ge 0; $y--) {
+        for ($x = 0; $x -lt $n; $x++) {
+            $c = $bitmap.GetPixel($x, $y)
+            if ($c.A -lt 128) { $c = $SplashKey }
+            $w.Write([byte[]]($c.B, $c.G, $c.R))
+        }
+    }
+    $bitmap.Dispose()
+    [IO.File]::WriteAllBytes($file, $s.ToArray())
+}
+
 # ---------------------------------------------------------------- output
 function Save-Bmp32([Drawing.Bitmap]$bitmap, [string]$file) {
     $n = $bitmap.Width
@@ -272,6 +309,9 @@ foreach ($name in $Drawings.Keys) {
         $bitmap.Dispose()
     }
 }
+Save-SplashBmp "$iconDir\Splash24.bmp"
+Add-Resource $resWriter 2 'CWSHELP_SPLASH' ([byte[]]([IO.File]::ReadAllBytes("$iconDir\Splash24.bmp") | Select-Object -Skip 14))
+$rc += 'CWSHELP_SPLASH BITMAP "Icons\\Splash24.bmp"'
 [IO.File]::WriteAllText("$PSScriptRoot\CWS.Help.Palette.rc", ($rc -join "`r`n") + "`r`n")
 [IO.File]::WriteAllBytes("$PSScriptRoot\CWS.Help.Palette.dcr", $res.ToArray())
 
