@@ -21,6 +21,10 @@ and demo applications for both frameworks.
 
 ![The help editor: contents tree, Markdown text and live preview](Docs/Images/editor-light.png)
 
+**Only want the help editor?** Download the ready-made editor for 64-bit Windows from the
+[latest release](https://github.com/czeslaw-wludarczyk/CWStudio-Help-Components/releases/latest):
+unpack and run it. It needs no RAD Studio and no other library.
+
 ## Screenshots
 
 | Light | Dark |
@@ -37,13 +41,14 @@ and demo applications for both frameworks.
 * **Delphi 13 (RAD Studio 37.0)**.
 * The help components themselves (`CWSHelpCore`, `CWSHelpVcl`, `CWSHelpFmx` and their design-time packages) need
   **no other library**.
-* The **help editor** and the two modern looks are built on the other CWStudio libraries. Both are free and
-  open source; install the ones you need **before** you run `Install.bat`:
+* **Building the help editor** and the two modern looks need the other CWStudio libraries. Both are free and
+  open source; install the ones you need **before** you run `Install.bat`. The ready-made editor of the
+  [latest release](https://github.com/czeslaw-wludarczyk/CWStudio-Help-Components/releases/latest) needs none:
 
 | You want | CWS FMX Components | CWS VCL Components |
 |---|---|---|
 | The components in the native VCL or built-in FMX look | not needed | not needed |
-| **The help editor** (`Tools\CWSHelpEditor.exe`, **Tools > CWS Help Editor**) | **required** | not needed |
+| **The help editor built by `Install.bat`** (`Tools\CWSHelpEditor.exe`, **Tools > CWS Help Editor**) | **required** | not needed |
 | The WinUI 3 look in FMX (`CWSHelpFmxWinUI`), FmxWinUIDemo | **required** | not needed |
 | The Fluent look in VCL (`CWSHelpVclFluent`), VclFluentDemo | not needed | **required** |
 
@@ -82,7 +87,7 @@ build.bat        builds, demos, tests and the help editor for developers; output
 
 ## Installation
 
-See [Requirements](#requirements) first: the help editor needs the CWStudio FMX Components Library. Put the repository into any folder and close the IDE.
+See [Requirements](#requirements) first: building the help editor needs the CWStudio FMX Components Library. Put the repository into any folder and close the IDE.
 
 ### One step: Install.bat
 
